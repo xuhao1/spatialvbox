@@ -1,0 +1,57 @@
+#!/bin/sh
+# The game session of SpatialVBox's Game Profile: what runs on the display instead of a desktop.
+# Started and supervised by the core (runtime-core/rust/src/game.rs decides, this script acts):
+#
+#   SVBOX_GAME_LAUNCHER=steam     Steam Big Picture under FEX-Emu (the default)
+#   SVBOX_GAME_LAUNCHER=command   $SVBOX_GAME_COMMAND, for a test client or a game without Steam
+#
+# The environment already has the Wayland compositor's socket, the Xwayland display, the Turnip
+# driver, the gamepad shim, PulseAudio and MangoHud. Whatever this starts presents through the
+# compositor; a game's window takes the main (curved) screen while it is open.
+LOG=/tmp/svbox-game-session.log
+exec >>"$LOG" 2>&1
+echo "== game session $(date '+%F %T') launcher=${SVBOX_GAME_LAUNCHER:-steam} offline=${SVBOX_GAME_OFFLINE:-0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
+mkdir -p "$XDG_RUNTIME_DIR"
+
+# The X11 screen of Xwayland is where Steam's own interface appears: plain black behind it.
+command -v xsetroot >/dev/null 2>&1 && xsetroot -solid black 2>/dev/null
+
+notice() {  # keeps the session alive with a message instead of failing in a loop
+  echo "NOTICE: $1"
+  if command -v xmessage >/dev/null 2>&1; then
+    xmessage -center -buttons "" "$1" &
+  fi
+  exec sleep infinity
+}
+
+case "${SVBOX_GAME_LAUNCHER:-steam}" in
+  command)
+    [ -n "${SVBOX_GAME_COMMAND:-}" ] || notice "Game Mode is set to 'custom command' but no command is set (Game tab, or: game_set command=...)."
+    echo "exec: $SVBOX_GAME_COMMAND"
+    exec sh -c "$SVBOX_GAME_COMMAND"
+    ;;
+  *)
+    # Primary Steam Big Picture launcher: native ARM64 Pegasus Frontend + gameOS theme.
+    # Runs without user namespaces or Steam's CEF container, syncs installed SteamCMD games
+    # and launches them through ARM64 GE-Proton + FEX-Emu.
+    if [ -x /opt/svbox/stage4/bin/svbox-bigpicture ] && [ -x /opt/svbox/bigpicture/bin/pegasus-fe ]; then
+      echo "exec: /opt/svbox/stage4/bin/svbox-bigpicture"
+      exec /opt/svbox/stage4/bin/svbox-bigpicture
+    fi
+    # Fallback to Valve's graphical Steam client only when the kernel provides user namespaces.
+    if [ -x /opt/svbox/stage4/bin/svbox-steam ] && [ -e /opt/svbox/steam-launcher/usr/lib/steam/bin_steam.sh ]; then
+      if [ -e /proc/self/ns/user ]; then
+        exec /opt/svbox/stage4/bin/svbox-steam -gamepadui
+      fi
+      notice "Steam Big Picture (Pegasus + gameOS) is not installed yet, and Valve's graphical Steam client requires kernel user namespaces (CONFIG_USER_NS).
+
+Install Steam Big Picture from your computer:
+  tools/stage4/install-bigpicture.sh
+
+Or play directly via Custom command (e.g. Cyberpunk 2077):
+  /opt/svbox/stage4/cyberpunk2077/run.sh"
+    fi
+    notice "Steam Big Picture is not installed in the Linux guest yet. On your computer run: tools/stage4/install-bigpicture.sh"
+    ;;
+esac

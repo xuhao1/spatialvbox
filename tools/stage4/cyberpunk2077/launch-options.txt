@@ -1,0 +1,14 @@
+# Steam launch options for Cyberpunk 2077 (AppID 1091500) on SpatialVBox.
+# Library > Cyberpunk 2077 > Properties > General > Launch Options: paste the ONE line below.
+# Properties > Compatibility: force "SpatialVBox Proton (ARM64, no container)".
+#
+#   MANGOHUD=1                       the overlay (GPU, driver, translation stack, FPS, frame time, RAM, VRAM, network mode)
+#   VKD3D_CONFIG=...                 no_upload_hvv: uploads through system memory (unified memory: saves GPU address space)
+#   VKD3D_FRAME_RATE=30              VKD3D-Proton's own frame limiter, in step with the game's 30 FPS cap
+#   MESA_VK_WSI_PRESENT_MODE=fifo    one frame per display refresh to the compositor, no tearing
+#   --launcher-skip -skipStartScreen straight into the game: no REDlauncher (a web view), no intro screen
+#
+# The compatibility tool adds the persistent shader caches itself (VKD3D_SHADER_CACHE_PATH,
+# MESA_SHADER_CACHE_DIR under /workspace/steamapps/shadercache/svbox/1091500).
+
+MANGOHUD=1 VKD3D_CONFIG=no_upload_hvv VKD3D_FRAME_RATE=30 MESA_VK_WSI_PRESENT_MODE=fifo %command% --launcher-skip -skipStartScreen

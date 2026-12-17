@@ -1,0 +1,31 @@
+#!/bin/sh
+# svbox-steam: starts the Steam client (x86, under FEX-Emu) as the user `svbox`.
+#
+#   svbox-steam [steam arguments...]        e.g. -gamepadui (Big Picture), -silent
+#
+# What is different from a PC, and why:
+#   * Steam's own interface is an X11 program: it appears on the Xwayland screen (DISPLAY).
+#     WAYLAND_DISPLAY is taken away from the client itself, because x86 Linux programs cannot
+#     hand Wayland objects to the ARM64 GPU driver (tools/stage4/guest/verify-fex.sh). Games get
+#     it back from the compatibility tool (svbox-proton), whose Wine is native ARM64.
+#   * No user namespaces on this kernel, so nothing here may depend on Steam's containers
+#     (pressure-vessel / "Steam Linux Runtime"): games are started with the compatibility tool
+#     "SpatialVBox Proton (ARM64)", which needs none.
+#   * The gamepad shim is preloaded by its $LIB path: the dynamic loader of each architecture
+#     (FEX's x86_64 and i386 guests) picks its own build.
+set -eu
+ROOTFS=/opt/svbox/fex-rootfs/Ubuntu_24_04
+LAUNCHER=/opt/svbox/steam-launcher/usr/lib/steam/bin_steam.sh
+[ -e "$LAUNCHER" ] || { echo "Steam is not installed: tools/stage4/install-steam.sh" >&2; exit 1; }
+export HOME=/home/svbox USER=svbox LOGNAME=svbox
+export XDG_RUNTIME_DIR=/tmp/svbox-steam-run
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" && chown svbox:svbox "$XDG_RUNTIME_DIR" 2>/dev/null || true
+export SVBOX_WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}"
+unset WAYLAND_DISPLAY
+export SDL_VIDEODRIVER=x11 GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb
+export STEAM_DISABLE_BROWSER_SANDBOX=1
+export STEAMOS=0 STEAM_RUNTIME_PREFER_HOST_LIBRARIES=0
+[ -n "${SVBOX_GAMEPAD_PRELOAD:-}" ] && export LD_PRELOAD="$SVBOX_GAMEPAD_PRELOAD"
+cd /home/svbox
+# setpriv: PRoot emulates the identity change; Steam only needs to see a non-root user.
+exec setpriv --reuid 1000 --regid 1000 --clear-groups FEXBash -c 'exec "$0" -no-cef-sandbox "$@"' "$LAUNCHER" "$@"

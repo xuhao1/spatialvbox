@@ -1,0 +1,24 @@
+{
+  "guide/quickstart": {
+    "section": "guide",
+    "title_zh": "快速上手",
+    "title_en": "Quickstart",
+    "translation_revision": 1,
+    "anchors": [
+      "prerequisites",
+      "steps",
+      "troubleshooting"
+    ]
+  },
+  "reference/architecture": {
+    "section": "reference",
+    "title_zh": "系统架构与设计",
+    "title_en": "Architecture & Design",
+    "translation_revision": 1,
+    "anchors": [
+      "overview",
+      "dataflow",
+      "verification"
+    ]
+  }
+}

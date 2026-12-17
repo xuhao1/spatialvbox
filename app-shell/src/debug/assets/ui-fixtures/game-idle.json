@@ -1,0 +1,699 @@
+{
+ "env": {},
+ "snapshot": {
+  "agent": {
+   "kind": "guest-agent",
+   "link": {
+    "clipboard_events": 0,
+    "clipboard_text": "",
+    "connected": true,
+    "connects": 0,
+    "endpoint": "unix:/run/svbox/agent.sock",
+    "heartbeats": 5120,
+    "hello": {
+     "version": "0.4.0"
+    },
+    "last_error": "",
+    "last_heartbeat_ms": 0,
+    "last_rtt_us": 410,
+    "requests": 0,
+    "telemetry": {
+     "hosting": "proot",
+     "kernel": "5.15.180",
+     "os_name": "Ubuntu 24.04.3 LTS"
+    },
+    "telemetry_t_ms": 0
+   },
+   "pid": null
+  },
+  "android": {
+   "hold_wake_lock": false,
+   "hold_wifi_lock": false,
+   "mdns": {
+    "name": "SpatialVBox",
+    "port": 8022,
+    "service_type": "_ssh._tcp"
+   },
+   "notification": "NotInstalled \u00b7 ActiveDesktop \u00b7 0 SSH",
+   "status": {
+    "mdns_error": null,
+    "mdns_registered": "SpatialVBox",
+    "wake_lock": false,
+    "wifi_lock": false
+   }
+  },
+  "avf": {
+   "android": {
+    "capabilities": null,
+    "custom_vm": {
+     "declared": true,
+     "granted": false,
+     "protection": "signature|development"
+    },
+    "feature_virtualization_framework": false,
+    "manage_vm": {
+     "declared": true,
+     "granted": false,
+     "protection": "signature|development|preinstalled"
+    },
+    "reported": true,
+    "sdk_int": 36,
+    "terminal_enabled": false,
+    "terminal_installed": false,
+    "terminal_launchable": false,
+    "virt_apex": true,
+    "virt_apex_version": " (3)",
+    "vmm_class": true,
+    "vmm_error": "getSystemService returned null",
+    "vmm_service": false
+   },
+   "assessment": {
+    "backend_unlocked": false,
+    "blockers": [
+     "the SoC firmware would have to boot a hypervisor (pKVM or Gunyah)"
+    ],
+    "findings": [
+     "ro.boot.hypervisor.version is not set",
+     "/dev/kvm: absent",
+     "/dev/gunyah: absent",
+     "/dev/vhost-vsock: present (hidden from apps: permission denied)",
+     "com.android.virt APEX is installed (version  (3))",
+     "FEATURE_VIRTUALIZATION_FRAMEWORK is not declared",
+     "VirtualMachineManager is not available to this app: getSystemService returned null",
+     "MANAGE_VIRTUAL_MACHINE is declared (signature|development|preinstalled) and not granted",
+     "USE_CUSTOM_VIRTUAL_MACHINE is declared (signature|development) and not granted"
+    ],
+    "hypervisor": "",
+    "label": "No hypervisor",
+    "level": "NoHypervisor",
+    "linux_terminal": "not installed",
+    "microdroid_stack": true,
+    "non_protected_vm": null,
+    "protected_vm": null
+   },
+   "change": null,
+   "history": {
+    "changes": [],
+    "last": {
+     "build": "Pico/swan/pico_spaceos_emulator_arm64:16/BQ2A.260122.002-BP2A.250705.008/20261130132814:user/test-keys",
+     "capabilities": null,
+     "level": "NoHypervisor",
+     "linux_terminal": "not installed",
+     "security_patch": "2026-11-01",
+     "t_ms": 1796579289559
+    },
+    "observations": 1
+   },
+   "host": {
+    "nodes": {
+     "/dev/gunyah": "absent",
+     "/dev/kvm": "absent",
+     "/dev/vhost-vsock": "present (hidden from apps: permission denied)",
+     "/dev/vsock": "present (hidden from apps: permission denied)"
+    },
+    "paths": {
+     "/apex/com.android.virt": true,
+     "/apex/com.android.virt/bin/crosvm": false,
+     "/apex/com.android.virt/bin/virtmgr": false,
+     "/apex/com.android.virt/bin/vm": false,
+     "/sys/hypervisor": true,
+     "/system/bin/crosvm": false
+    },
+    "properties": {
+     "hypervisor.pvmfw.path": "",
+     "init.svc.virtualizationservice": "",
+     "init.svc.vmnic": "",
+     "ro.boot.hypervisor.protected_vm.supported": "",
+     "ro.boot.hypervisor.version": "",
+     "ro.boot.hypervisor.vm.supported": "",
+     "ro.boot.hypervisor.vm_id.supported": "",
+     "ro.build.fingerprint": "Pico/swan/pico_spaceos_emulator_arm64:16/BQ2A.260122.002-BP2A.250705.008/20261130132814:user/test-keys",
+     "ro.build.version.incremental": "20261130132814",
+     "ro.build.version.release": "16",
+     "ro.build.version.sdk": "36",
+     "ro.build.version.security_patch": "2026-11-01"
+    }
+   }
+  },
+  "desktop": {
+   "audio": {
+    "detail": "",
+    "log": [],
+    "pid": null,
+    "restarts": 0,
+    "since_ms": 0,
+    "state": "Off"
+   },
+   "code_server": {
+    "healthy": true,
+    "password": "preview-only-pass",
+    "status": {
+     "detail": "",
+     "log": [],
+     "pid": null,
+     "restarts": 0,
+     "since_ms": 0,
+     "state": "Running"
+    },
+    "url": "http://127.0.0.1:8080/"
+   },
+   "config": {
+    "audio": true,
+    "audio_low_latency": false,
+    "backend": "SurfaceRenderTexture",
+    "code_server": {
+     "enabled": true,
+     "port": 8080,
+     "require_password": true
+    },
+    "enabled": false,
+    "framebuffer": "Memfd",
+    "gamepad": false,
+    "presenter": "Auto",
+    "resolution": "1080p",
+    "server": "X11",
+    "session": "Desktop",
+    "wayland_scale_120": 120
+   },
+   "display": {
+    "display": {
+     "attached": true,
+     "fps": 60,
+     "frames": 184220,
+     "full_frames": 310,
+     "output_height": 1080,
+     "output_width": 1920,
+     "source": "x11",
+     "transport": "shm"
+    },
+    "gamepad": {
+     "clients": 0,
+     "events_in": 0,
+     "pads": 0,
+     "state": "Listening"
+    }
+   },
+   "display_core": {
+    "audio": null,
+    "gamepad": null,
+    "mode": {
+     "height": 1080,
+     "width": 1920
+    },
+    "presenter": "auto",
+    "scanout_socket": "/data/data/com.spatialvbox.app/files/core/run/display/scanout.sock",
+    "wayland": null,
+    "x11": null
+   },
+   "framebuffer": null,
+   "gpu_budget_mb": 200,
+   "gpu_estimate_mb": 48,
+   "height": 1080,
+   "installed": {
+    "code_server": true,
+    "game_session": true,
+    "gamepad_shim": true,
+    "pulseaudio": true,
+    "session": true,
+    "x_server": true,
+    "xwayland": true
+   },
+   "session": {
+    "detail": "",
+    "log": [],
+    "pid": null,
+    "restarts": 0,
+    "since_ms": 0,
+    "state": "Off"
+   },
+   "spawned": [],
+   "width": 1920,
+   "x": {
+    "detail": "",
+    "log": [],
+    "pid": null,
+    "restarts": 0,
+    "since_ms": 0,
+    "state": "Off"
+   }
+  },
+  "game": {
+   "active": false,
+   "config": {
+    "active": false,
+    "command": "",
+    "launcher": "SteamBigPicture",
+    "mangohud": true,
+    "net_before_offline": null,
+    "saved": null
+   },
+   "installed": {
+    "fex": true,
+    "game_session": true,
+    "gamepad_shim": true,
+    "mangohud": true,
+    "proton": true,
+    "steam": true,
+    "user_namespaces": false
+   },
+   "net_mode": "Mirrored",
+   "offline_proof": {
+    "active": false,
+    "returns_to": null,
+    "since_ms": 0
+   },
+   "ram_limits": {
+    "hard_mb": 5120,
+    "min_available_mb": 512,
+    "soft_mb": 3072,
+    "throttle_freeze_pct": 70
+   },
+   "reclaim": null,
+   "session": {
+    "detail": "",
+    "log": [],
+    "pid": null,
+    "restarts": 0,
+    "since_ms": 0,
+    "state": "Off"
+   },
+   "since_ms": 0
+  },
+  "gpu": {
+   "config": {
+    "auto_fallback": true,
+    "tier": "L1",
+    "tu_sysmem": false
+   },
+   "facts": {
+    "kgsl_node": false,
+    "lavapipe_icd": false,
+    "probes": {},
+    "turnip_icd": false,
+    "venus_icd": false,
+    "venus_server": false,
+    "wrapper_icd": false
+   },
+   "plan": {
+    "effective": "L1",
+    "env": {
+     "GALLIUM_DRIVER": "llvmpipe",
+     "LIBGL_ALWAYS_SOFTWARE": "1",
+     "SVBOX_GPU_TIER": "L4",
+     "VK_DRIVER_FILES": "/usr/share/vulkan/icd.d/lvp_icd.json",
+     "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.json"
+    },
+    "fell_back": false,
+    "ladder": [
+     {
+      "available": true,
+      "probe": {
+       "detail": "Turnip Adreno (TM) 740"
+      },
+      "reason": "",
+      "tier": "L1",
+      "title": "Turnip + Zink"
+     },
+     {
+      "available": true,
+      "probe": null,
+      "reason": "",
+      "tier": "L2",
+      "title": "Vulkan Wrapper"
+     },
+     {
+      "available": false,
+      "probe": null,
+      "reason": "Needs a virtual machine backend",
+      "tier": "L3",
+      "title": "Venus / gfxstream"
+     },
+     {
+      "available": true,
+      "probe": null,
+      "reason": "",
+      "tier": "L4",
+      "title": "llvmpipe"
+     }
+    ],
+    "notes": [],
+    "requested": "L1"
+   },
+   "probing": false
+  },
+  "net": {
+   "android": {
+    "networks": [
+     {
+      "addrs": [
+       "fe80::c192:c68:5a68:43e0/64",
+       "10.0.2.16/24",
+       "fec0::9e73:eadf:aaa4:2a5d/64",
+       "fec0::dcaf:6240:7562:efb1/64"
+      ],
+      "default": true,
+      "dns": [
+       "10.0.2.3"
+      ],
+      "domains": "",
+      "iface": "wlan0",
+      "transport": "wifi",
+      "vpn": false
+     }
+    ]
+   },
+   "config": {
+    "dns_sync": true,
+    "mdns_name": "SpatialVBox",
+    "mesh_hostname": "spatialvbox",
+    "mirrored_allow": [],
+    "mode": "Mirrored",
+    "proxy": {
+     "enabled": false,
+     "http": "",
+     "no_proxy_extra": [],
+     "socks": ""
+    },
+    "rules": [
+     {
+      "allow": [
+       "192.168.1.0/24"
+      ],
+      "enabled": true,
+      "id": "ssh",
+      "label": "SSH",
+      "port": 8022,
+      "target_port": 8022
+     },
+     {
+      "allow": [],
+      "enabled": false,
+      "id": "code",
+      "label": "VS Code Web",
+      "port": 8080,
+      "target_port": 8080
+     }
+    ],
+    "ssh_port": 8022,
+    "usb_bridge": true
+   },
+   "gate": [
+    {
+     "accepted": 12,
+     "active": 1,
+     "allow": [
+      "192.168.1.0/24"
+     ],
+     "bind": "0.0.0.0:8022",
+     "denied": 0,
+     "error": null,
+     "listening": true,
+     "rule": "ssh",
+     "target": "127.0.0.1:8022"
+    }
+   ],
+   "guest_env": {
+    "SVBOX_NET_MODE": "mirrored"
+   },
+   "lan_addresses": [
+    "192.168.1.57"
+   ],
+   "mdns": {
+    "name": "SpatialVBox",
+    "port": 8022,
+    "service_type": "_ssh._tcp"
+   },
+   "mesh": {
+    "auth_url": "",
+    "detail": "",
+    "hostname": "",
+    "ips": [],
+    "state": "Off"
+   },
+   "notes": [],
+   "resolv_conf": null,
+   "resolv_written_ms": 0,
+   "usb": {
+    "connected": true,
+    "ports": [
+     8022,
+     8080
+    ]
+   },
+   "vpn_active": false
+  },
+  "pid": 6273,
+  "power": {
+   "config": {
+    "auto_stay_awake_on_power": true,
+    "grace_ms": 15000,
+    "low_battery_pct": 20,
+    "mode": "LaptopSleep",
+    "ssh_deferral": true,
+    "ssh_linger_ms": 300000
+   },
+   "effective_stay_awake": false,
+   "history": [
+    {
+     "cause": "UI attached",
+     "effects": [],
+     "from": "HeadlessRunning",
+     "reason": "",
+     "t_ms": 1796579289704,
+     "to": "ActiveDesktop"
+    }
+   ],
+   "inputs": {
+    "battery_pct": 82,
+    "desktop_attached": true,
+    "plugged": false,
+    "screen_on": true,
+    "ssh_sessions": 1
+   },
+   "last_freeze": null,
+   "last_thaw": null,
+   "reason": "NoDesktop",
+   "signal_log": [],
+   "signal_sources": {
+    "poll": {
+     "screen_on": true,
+     "t_ms": 1796579289507
+    }
+   },
+   "state": "HeadlessRunning",
+   "timer": null
+  },
+  "ram": {
+   "core_rss_mb": 46,
+   "events": [],
+   "guest_pss_mb": 2148,
+   "guest_rss_mb": 2410,
+   "l0_rss_mb": 21,
+   "level": "Normal",
+   "limits": {
+    "hard_mb": 5120,
+    "min_available_mb": 512,
+    "soft_mb": 3072,
+    "throttle_freeze_pct": 70
+   },
+   "mem_available_mb": 6120,
+   "throttle_cycles": 0,
+   "top": []
+  },
+  "runtime": {
+   "agent_kind": "none",
+   "agent_pid": null,
+   "backend": "proot",
+   "capabilities": {
+    "containers": false,
+    "freeze": "SignalStop",
+    "own_kernel": false,
+    "own_network_stack": false,
+    "systemd": false
+   },
+   "cpuset": {
+    "core_cgroup": "top-app",
+    "core_cpus": "0-3",
+    "expected_cpus": "0-3",
+    "guest_cgroup": null,
+    "guest_cpus": "0-3",
+    "ok": true
+   },
+   "frozen": false,
+   "guest_detail": "",
+   "guest_os": "Ubuntu 24.04.3 LTS",
+   "guest_procs": 87,
+   "guest_state": "Running",
+   "l0_procs": 4,
+   "rootfs": "/data/data/com.spatialvbox.app/files/core/guest/ubuntu/rootfs",
+   "rootfs_stamp": null
+  },
+  "seq": 58,
+  "ssh": {
+   "connections": [
+    {
+     "client": "192.168.1.23:52114",
+     "pid": 4312,
+     "sessions": [
+      {
+       "command": "",
+       "kind": "Shell",
+       "pid": 4320,
+       "target": "Linux",
+       "tty": "pts/1"
+      }
+     ]
+    }
+   ],
+   "entry": "HostExec",
+   "error": null,
+   "host_key_fingerprint": "SHA256:Qm9vdHN0cmFwLWZpeHR1cmUta2V5LW5vdC1yZWFs",
+   "keys": [
+    {
+     "comment": "dev@macbook",
+     "fingerprint": "SHA256:ZXhhbXBsZS1maW5nZXJwcmludC1vbmx5",
+     "key_type": "ssh-ed25519"
+    }
+   ],
+   "listen": "127.0.0.1:8022",
+   "log": [
+    "1796579289400 Server listening on 127.0.0.1 port 8022."
+   ],
+   "pid": 6287,
+   "port": 8022,
+   "running": true
+  },
+  "t_ms": 1796579331089,
+  "uptime_ms": 5412000,
+  "version": "0.1.0-stage4",
+  "vm": {
+   "agent": {
+    "clipboard_events": 0,
+    "clipboard_text": "",
+    "connected": false,
+    "connects": 0,
+    "endpoint": "tcp:127.0.0.1:7700",
+    "heartbeats": 0,
+    "hello": null,
+    "last_error": "",
+    "last_heartbeat_ms": 0,
+    "last_rtt_us": 0,
+    "requests": 0,
+    "telemetry": null,
+    "telemetry_t_ms": 0
+   },
+   "backend": {
+    "capabilities": {
+     "containers": true,
+     "freeze": "VcpuPause",
+     "own_kernel": true,
+     "own_network_stack": true,
+     "systemd": true
+    },
+    "name": "qemu-tcg"
+   },
+   "boot_ms": null,
+   "config": {
+    "agent_host_port": 7700,
+    "agent_transport": "Tcp",
+    "cpus": 2,
+    "display": true,
+    "enabled": false,
+    "image": "/workspace/.svbox-vm/base.qcow2",
+    "memory_mb": 1024,
+    "seed": "/workspace/.svbox-vm/seed.img",
+    "share_workspace": true,
+    "ssh_entry": "HostExec",
+    "ssh_host_port": 2222
+   },
+   "detail": "",
+   "display": {
+    "buffers": 0,
+    "bytes": 0,
+    "connected": false,
+    "edid_matches_mode": false,
+    "failed": 0,
+    "flips": 0,
+    "last": "",
+    "last_check": null,
+    "rects": 0,
+    "sink_mode": "0x0",
+    "stride_bytes": 0,
+    "updates": 0,
+    "verified": 0,
+    "vm_mode": "0x0"
+   },
+   "guest_os": null,
+   "installed": {
+    "firmware": false,
+    "image": false,
+    "qemu": false,
+    "seed": false
+   },
+   "last_exec": null,
+   "last_pause": null,
+   "log": [],
+   "missing": null,
+   "net": "UserNat",
+   "pid": null,
+   "qmp": {
+    "connected": false,
+    "events": [],
+    "qemu_version": "",
+    "run_state": ""
+   },
+   "seams": [
+    {
+     "evidence": "state Off",
+     "implementation": "QemuTcgBackend (QEMU ? TCG, UEFI firmware)",
+     "name": "ExecBackend",
+     "ok": true
+    },
+    {
+     "evidence": "VM 0x0 into sink 0x0, 0 flips, 0 pixel checks passed, 0 failed",
+     "implementation": "virtio-gpu scanout -> RFB over a private socket -> ScanoutSink (linear dma-buf, flips)",
+     "name": "DisplayCore::ScanoutSink",
+     "ok": true
+    },
+    {
+     "evidence": "tcp:127.0.0.1:7700: 0 heartbeats, last round trip 0 us",
+     "implementation": "framed protocol over TCP through the VM's NAT",
+     "name": "GuestAgent",
+     "ok": true
+    },
+    {
+     "evidence": "port 8022 is served by the L0 sshd",
+     "implementation": "HostExec mode",
+     "name": "SshEntry",
+     "ok": true
+    },
+    {
+     "evidence": "network mode Mirrored; own_network_stack = true",
+     "implementation": "virtio-net behind user-mode NAT (slirp)",
+     "name": "NetAttachment",
+     "ok": true
+    },
+    {
+     "evidence": "guest framebuffer 0x0",
+     "implementation": "virtio-gpu 2D scanout (no host GL)",
+     "name": "GpuTransport",
+     "ok": true
+    },
+    {
+     "evidence": "overlay 0 bytes; base image untouched",
+     "implementation": "qcow2 overlay on a read-only base image + 9p share of /workspace",
+     "name": "StorageProvider",
+     "ok": true
+    }
+   ],
+   "seams_ok": 7,
+   "since_ms": 0,
+   "ssh": {
+    "entry": "HostExec",
+    "forward": null
+   },
+   "starts": 0,
+   "state": "Off"
+  }
+ }
+}

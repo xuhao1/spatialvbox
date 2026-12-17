@@ -1,0 +1,50 @@
+#!/bin/sh
+# Steam compatibility tool "SpatialVBox Proton (ARM64, no container)". Steam calls it as
+#
+#   svbox-proton-run waitforexitandrun <game.exe> [arguments...]
+#
+# from its own x86 process under FEX-Emu. The game does NOT stay under that emulation: this
+# hands over to the native ARM64 Wine of GE-Proton (svbox-proton), where only the game's own
+# x86 code is translated (FEX inside Wine) and Wine, VKD3D-Proton's Vulkan calls and Turnip run
+# natively. It deliberately has no "require_tool_appid": the Steam Linux Runtime it would pull
+# in is a container (pressure-vessel) that needs user namespaces, which this kernel lacks.
+verb="${1:-run}"; [ $# -gt 0 ] && shift
+[ $# -ge 1 ] || { echo "svbox-proton-run: no program given (verb $verb)" >&2; exit 2; }
+# Steam's environment is for x86 programs: its library path, preloads and software GLX override
+# must not reach an ARM64 game process (svbox-proton sets the ARM64 Turnip ICD and gamepad shim).
+unset LD_LIBRARY_PATH LD_PRELOAD STEAM_RUNTIME_LIBRARY_PATH
+unset LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE MESA_VK_WSI_DEBUG
+# The Wayland socket svbox-steam hid from the Steam client.
+[ -n "${SVBOX_WAYLAND_DISPLAY:-}" ] && export WAYLAND_DISPLAY="$SVBOX_WAYLAND_DISPLAY"
+export XDG_RUNTIME_DIR=/run/svbox
+APP="${SteamAppId:-${STEAM_COMPAT_APP_ID:-svbox}}"
+DATA="${STEAM_COMPAT_DATA_PATH:-/workspace/steamapps/compatdata/$APP}"
+# Caches that survive between runs, on the workspace volume: VKD3D-Proton's pipeline library
+# and Mesa's shader cache. They are what "prewarming" fills (see prewarm.sh).
+export VKD3D_SHADER_CACHE_PATH="/workspace/steamapps/shadercache/svbox/$APP/vkd3d"
+export MESA_SHADER_CACHE_DIR="/workspace/steamapps/shadercache/svbox/$APP/mesa"
+export MESA_SHADER_CACHE_MAX_SIZE="${MESA_SHADER_CACHE_MAX_SIZE:-4G}"
+mkdir -p "$VKD3D_SHADER_CACHE_PATH" "$MESA_SHADER_CACHE_DIR" "$DATA"
+export SteamGameId="${SteamGameId:-$APP}" SteamAppId="${SteamAppId:-$APP}"
+export VKD3D_FRAME_RATE="${VKD3D_FRAME_RATE:-0}"
+export MESA_VK_WSI_PRESENT_MODE="${MESA_VK_WSI_PRESENT_MODE:-mailbox}"
+export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxDeviceMemory = 1792; dxgi.maxSharedMemory = 1024}"
+
+# Cyberpunk 2077 (1091500): bypass heavy Electron REDprelauncher.exe when launched from Steam.
+if [ "$APP" = "1091500" ]; then
+  case "$1" in
+    *REDprelauncher.exe|*redprelauncher.exe)
+      _game_dir=$(dirname "$1")
+      if [ -f "$_game_dir/bin/x64/Cyberpunk2077.exe" ]; then
+        shift
+        set -- "$_game_dir/bin/x64/Cyberpunk2077.exe" --launcher-skip -skipStartScreen "$@"
+      fi
+      ;;
+  esac
+fi
+# UnrealSharp / .NET titles (e.g. Black Myth: Wukong Benchmark Tool 3132990) need Wine Mono.
+[ "$APP" = "3132990" ] && export SVBOX_ENABLE_MONO="${SVBOX_ENABLE_MONO:-1}"
+
+echo "svbox-proton-run: $verb app $APP prefix $DATA/pfx: $*" >> /tmp/svbox-proton-run.log
+HUD=""; [ "${MANGOHUD:-1}" = 0 ] && HUD="--no-hud"
+exec /opt/svbox/stage4/bin/svbox-proton $HUD --prefix "$DATA/pfx" "$@"

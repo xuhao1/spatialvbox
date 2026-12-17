@@ -1,0 +1,269 @@
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -8,6 +8,10 @@
+  */
+ 
+ #include "tu_device.h"
++
++#include <fcntl.h>
++#include <inttypes.h>
++#include <unistd.h>
+ 
+ #ifdef MAJOR_IN_MKDEV
+ #include <sys/mkdev.h>
+@@ -2168,24 +2172,115 @@
+ 
+    if (physical_device->va_size)
+       available_ram = MIN2(available_ram, physical_device->va_size);
++
++   const char *heap_mb_env = getenv("SVBOX_TU_HEAP_MB");
++   if (heap_mb_env && *heap_mb_env) {
++      uint64_t cap_mb = strtoull(heap_mb_env, NULL, 10);
++      if (cap_mb >= 512)
++         available_ram = MIN2(available_ram, cap_mb * 1024ull * 1024ull);
++   }
+ 
+    return available_ram;
++}
++
++static inline VkDeviceSize
++tu_get_reported_heap_size(struct tu_physical_device *physical_device)
++{
++   static uint64_t cached_cap_bytes = UINT64_MAX;
++   uint64_t cap = __atomic_load_n(&cached_cap_bytes, __ATOMIC_RELAXED);
++   if (unlikely(cap == UINT64_MAX)) {
++      cap = 0;
++      const char *rep_mb_env = getenv("SVBOX_TU_REPORTED_HEAP_MB");
++      if (rep_mb_env && *rep_mb_env) {
++         uint64_t cap_mb = strtoull(rep_mb_env, NULL, 10);
++         if (cap_mb >= 512)
++            cap = cap_mb * 1024ull * 1024ull;
++      }
++      __atomic_store_n(&cached_cap_bytes, cap, __ATOMIC_RELAXED);
++   }
++   VkDeviceSize size = physical_device->heap.size;
++   if (cap > 0)
++      size = MIN2(size, (VkDeviceSize)cap);
++   return size;
++}
++
++static uint64_t
++svbox_cached_available_system_memory(void)
++{
++   static uint64_t cached_bytes = 0;
++   static int64_t last_ns = 0;
++   static uint32_t updating = 0;
++
++   int64_t now_ns = os_time_get_nano();
++   int64_t prev_ns = __atomic_load_n(&last_ns, __ATOMIC_RELAXED);
++   uint64_t val = __atomic_load_n(&cached_bytes, __ATOMIC_RELAXED);
++   /* Refresh at most every 250 ms; avoids thousands of /proc/meminfo open+fstat+read storms/sec
++    * from concurrent D3D12/VKD3D QueryVideoMemoryInfo workers under PRoot. */
++   if (likely(val != 0 && now_ns - prev_ns < 250000000LL))
++      return val;
++
++   if (val != 0 && __atomic_exchange_n(&updating, 1, __ATOMIC_ACQUIRE) != 0)
++      return val;
++
++   uint64_t avail = 0;
++   int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
++   if (fd >= 0) {
++      char buf[4096];
++      ssize_t n = read(fd, buf, sizeof(buf) - 1);
++      close(fd);
++      if (n > 0) {
++         buf[n] = '\0';
++         const char *p = strstr(buf, "MemAvailable:");
++         if (p) {
++            uint64_t kb = 0;
++            if (sscanf(p, "MemAvailable: %" PRIu64, &kb) == 1)
++               avail = kb << 10;
++         }
++      }
++   }
++   if (avail != 0) {
++      __atomic_store_n(&cached_bytes, avail, __ATOMIC_RELAXED);
++      __atomic_store_n(&last_ns, now_ns, __ATOMIC_RELEASE);
++      val = avail;
++   }
++   __atomic_store_n(&updating, 0, __ATOMIC_RELEASE);
++   return val;
+ }
+ 
+ static inline VkDeviceSize
+ tu_get_budget_memory(struct tu_physical_device *physical_device, uint64_t heap_used)
+ {
+-   uint64_t heap_size = physical_device->heap.size;
++   static uint64_t cached_budget_cap = UINT64_MAX;
++   uint64_t cap = __atomic_load_n(&cached_budget_cap, __ATOMIC_RELAXED);
++   if (unlikely(cap == UINT64_MAX)) {
++      cap = 0;
++      const char *budget_mb_env = getenv("SVBOX_TU_BUDGET_MB");
++      if (budget_mb_env && *budget_mb_env) {
++         uint64_t cap_mb = strtoull(budget_mb_env, NULL, 10);
++         if (cap_mb >= 256)
++            cap = cap_mb * 1024ull * 1024ull;
++      }
++      __atomic_store_n(&cached_budget_cap, cap, __ATOMIC_RELAXED);
++   }
+ 
++   uint64_t heap_size = tu_get_reported_heap_size(physical_device);
++
+    /*
+     * Let's not incite the app to starve the system: report at most 90% of
+     * available system memory.
+     */
+    const float percent = 0.9f;
+ 
+-   return vk_physical_device_heap_budget_from_system(&physical_device->vk,
+-                                                     percent, heap_size,
+-                                                     heap_used);
++   uint64_t avail = svbox_cached_available_system_memory();
++   VkDeviceSize budget = avail
++      ? vk_physical_device_heap_budget(avail, percent, heap_size, heap_used)
++      : vk_physical_device_heap_budget_from_system(&physical_device->vk,
++                                                   percent, heap_size,
++                                                   heap_used);
++   if (cap > 0)
++      budget = MIN2(budget, (VkDeviceSize)cap);
++
++   return budget;
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -2196,7 +2291,7 @@
+ 
+    VkPhysicalDeviceMemoryProperties *props = &props2->memoryProperties;
+    props->memoryHeapCount = 1;
+-   props->memoryHeaps[0].size = physical_device->heap.size;
++   props->memoryHeaps[0].size = tu_get_reported_heap_size(physical_device);
+    props->memoryHeaps[0].flags = physical_device->heap.flags;
+ 
+    props->memoryTypeCount = physical_device->memory.type_count;
+@@ -2993,7 +3088,8 @@
+                          ROUND_DOWN_TO(physical_device->va_size, os_page_size));
+    }
+ 
+-   if (TU_DEBUG(BOS))
++   const char *bo_stats_env = getenv("SVBOX_TU_BO_STATS_SEC");
++   if (TU_DEBUG(BOS) || (bo_stats_env && *bo_stats_env && atoi(bo_stats_env) > 0))
+       device->bo_sizes = _mesa_hash_table_create(NULL, _mesa_hash_string, _mesa_key_string_equal);
+ 
+    if (physical_device->instance->vk.trace_mode & VK_TRACE_MODE_RMV)
+@@ -3838,9 +3934,15 @@
+          alloc_flags |= TU_BO_ALLOC_IMPLICIT_SYNC;
+ 
+       char name[64] = "vkAlloc()";
+-      if (device->bo_sizes)
+-         snprintf(name, ARRAY_SIZE(name), "vkAlloc(%ldkb)",
+-                  static_cast<long>(DIV_ROUND_UP(pAllocateInfo->allocationSize, 1024)));
++      if (device->bo_sizes) {
++         const VkMemoryDedicatedAllocateInfo *ded =
++            vk_find_struct_const(pAllocateInfo->pNext, MEMORY_DEDICATED_ALLOCATE_INFO);
++         const char *kind = ded && ded->image ? ",img" : (ded && ded->buffer ? ",buf" : "");
++         snprintf(name, ARRAY_SIZE(name), "vkAlloc(t%u,%ldkb%s)",
++                  pAllocateInfo->memoryTypeIndex,
++                  static_cast<long>(DIV_ROUND_UP(pAllocateInfo->allocationSize, 1024)),
++                  kind);
++      }
+       VkMemoryPropertyFlags mem_property =
+          device->physical_device->memory.types[pAllocateInfo->memoryTypeIndex];
+ 
+@@ -4630,6 +4732,18 @@
+    if (likely(!dev->bo_sizes))
+       return;
+ 
++   if (!TU_DEBUG(BOS)) {
++      static int64_t last_ns = 0;
++      const char *sec_env = getenv("SVBOX_TU_BO_STATS_SEC");
++      int64_t interval_ns = sec_env ? (int64_t)atoi(sec_env) * 1000000000LL : 0;
++      if (interval_ns <= 0)
++         return;
++      int64_t now_ns = os_time_get_nano();
++      if (last_ns != 0 && now_ns - last_ns < interval_ns)
++         return;
++      last_ns = now_ns;
++   }
++
+    mtx_lock(&dev->bo_mutex);
+ 
+    /* Put the HT's sizes data in an array so we can sort by number of allocations. */
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -50,17 +50,57 @@
+ static int
+ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
+ {
++   const uint32_t base_flags = KGSL_CONTEXT_SAVE_GMEM |
++                               KGSL_CONTEXT_NO_GMEM_ALLOC |
++                               KGSL_CONTEXT_PREAMBLE;
++   uint32_t ctx_flags = base_flags | (KGSL_CONTEXT_TYPE_VK << KGSL_CONTEXT_TYPE_SHIFT);
++   const char *pwr_env = getenv("SVBOX_KGSL_PWR_CONSTRAINT");
++   bool want_pwr = pwr_env && *pwr_env && strcmp(pwr_env, "0") != 0;
++   if (want_pwr)
++      ctx_flags |= KGSL_CONTEXT_PWR_CONSTRAINT;
++   const char *prio_env = getenv("SVBOX_KGSL_PRIORITY");
++   if (prio_env && *prio_env) {
++      unsigned prio = (unsigned) strtoul(prio_env, NULL, 10);
++      if (prio > 0 && prio <= 15)
++         ctx_flags |= (prio << KGSL_CONTEXT_PRIORITY_SHIFT) & KGSL_CONTEXT_PRIORITY_MASK;
++   }
++
+    struct kgsl_drawctxt_create req = {
+-      .flags = KGSL_CONTEXT_SAVE_GMEM |
+-              KGSL_CONTEXT_NO_GMEM_ALLOC |
+-              KGSL_CONTEXT_PREAMBLE,
++      .flags = ctx_flags,
+    };
+ 
+    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
++   if (ret && ctx_flags != base_flags) {
++      req.flags = base_flags;
++      want_pwr = false;
++      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
++   }
+    if (ret)
+       return ret;
+ 
+    queue->msm_queue_id = req.drawctxt_id;
++
++   if (want_pwr) {
++      struct kgsl_device_constraint_pwrlevel pwr = {
++         .level = KGSL_CONSTRAINT_PWR_MAX,
++      };
++      struct kgsl_device_constraint constraint = {
++         .type = KGSL_CONSTRAINT_PWRLEVEL,
++         .context_id = req.drawctxt_id,
++         .data = &pwr,
++         .size = sizeof(pwr),
++      };
++      struct kgsl_device_getproperty prop = {
++         .type = KGSL_PROP_PWR_CONSTRAINT,
++         .value = &constraint,
++         .sizebytes = sizeof(constraint),
++      };
++      safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_SETPROPERTY, &prop);
++      if (strcmp(pwr_env, "l3") == 0 || strcmp(pwr_env, "max") == 0) {
++         constraint.type = KGSL_CONSTRAINT_L3_PWRLEVEL;
++         safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_SETPROPERTY, &prop);
++      }
++   }
+ 
+    return 0;
+ }
+@@ -1726,8 +1766,14 @@
+    }
+ 
+    if (submit->bind_cmds.size == 0) {
++      static int cmd_pwr_flag = -1;
++      if (cmd_pwr_flag < 0) {
++         const char *e = getenv("SVBOX_KGSL_PWR_CONSTRAINT");
++         cmd_pwr_flag = (e && *e && strcmp(e, "0") != 0) ? 1 : 0;
++      }
+       struct kgsl_gpu_command req = {
+-         .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST,
++         .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST |
++                  (cmd_pwr_flag ? KGSL_CMDBATCH_PWR_CONSTRAINT : 0),
+          .cmdlist = reinterpret_cast<uintptr_t>(submit->commands.data),
+          .cmdsize = sizeof(struct kgsl_command_object),
+          .numcmds = util_dynarray_num_elements(&submit->commands,

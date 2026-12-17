@@ -1,0 +1,416 @@
+diff --git a/src/extension/ashmem_memfd/ashmem_memfd.c b/src/extension/ashmem_memfd/ashmem_memfd.c
+index b215af8..9e93cd4 100644
+--- a/src/extension/ashmem_memfd/ashmem_memfd.c
++++ b/src/extension/ashmem_memfd/ashmem_memfd.c
+@@ -1,6 +1,7 @@
+ #if defined(__ANDROID__) || defined(__BIONIC__)
+ 
+ #include <stdlib.h>
++#include <string.h>
+ #include <signal.h>
+ #include <unistd.h>
+ #include <sys/syscall.h>  /* __NR_memfd_create,  */
+diff --git a/src/syscall/seccomp.c b/src/syscall/seccomp.c
+index af0279e..0535926 100644
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -34,6 +34,7 @@
+ #include <sys/types.h>     /* size_t, */
+ #include <talloc.h>        /* talloc_*, */
+ #include <errno.h>         /* E*, */
++#include <stdlib.h>        /* getenv(3), */
+ #include <string.h>        /* memcpy(3), */
+ #include <stddef.h>        /* offsetof(3), */
+ #include <stdint.h>        /* uint*_t, UINT*_MAX, */
+@@ -94,7 +95,11 @@ static int add_statements(struct sock_fprog *program, size_t nb_statements,
+  * about the given @syscall made by a tracee, with the given @flag.
+  * This function returns -errno if an error occurred, otherwise 0.
+  */
+-static int add_trace_syscall(struct sock_fprog *program, word_t syscall, int flag)
++static int add_trace_syscall(struct sock_fprog *program, word_t syscall, int flag,
++			     bool ioctl_fastpath, bool sock_fastpath,
++			     word_t ioctl_nr, word_t sendto_nr, word_t recvfrom_nr,
++			     word_t recvmsg_nr,
++			     word_t prctl_nr, word_t getsockopt_nr)
+ {
+ 	int status;
+ 
+@@ -102,6 +107,98 @@ static int add_trace_syscall(struct sock_fprog *program, word_t syscall, int fla
+ 	if (syscall > UINT32_MAX)
+ 		return -ERANGE;
+ 
++#if defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++	if (ioctl_fastpath && syscall == ioctl_nr) {
++		/* Only trace the 7 ioctl commands PRoot actually rewrites on Android
++		 * (SIOCGIFINDEX, TCSETS+2, TCGETS2/TCSETS*2, FICLONE). All other ioctls
++		 * (KGSL GPU commands, dma-heap, sync_file, evdev, etc.) run at native speed. */
++		struct sock_filter statements[11] = {
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, (uint32_t) syscall, 0, 10),
++			BPF_STMT(BPF_LD  + BPF_W   + BPF_ABS, (uint32_t) offsetof(struct seccomp_data, args[1])),
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x8933u,     7, 0), /* SIOCGIFINDEX */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x5404u,     6, 0), /* TCSETS + 2 */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x802c542au, 5, 0), /* TCGETS2 */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x402c542bu, 4, 0), /* TCSETS2 */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x402c542cu, 3, 0), /* TCSETSW2 */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x402c542du, 2, 0), /* TCSETSF2 */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x40049409u, 1, 0), /* FICLONE */
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW),
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
++		};
++		return add_statements(program, 11, statements);
++	}
++
++	if (ioctl_fastpath && syscall == prctl_nr) {
++		/* Only trace the 6 prctl options PRoot/fake_id0 inspect (PR_SET_DUMPABLE,
++		 * PR_SET_KEEPCAPS, PR_SET_SECCOMP, PR_SET/GET_NO_NEW_PRIVS, PR_GET_AUXV).
++		 * High-frequency calls (PR_SET_VMA, PR_SET_NAME, etc.) run directly in kernel. */
++		struct sock_filter statements[10] = {
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, (uint32_t) syscall, 0, 9),
++			BPF_STMT(BPF_LD  + BPF_W   + BPF_ABS, (uint32_t) offsetof(struct seccomp_data, args[0])),
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 4u,          6, 0), /* PR_SET_DUMPABLE */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 8u,          5, 0), /* PR_SET_KEEPCAPS */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 22u,         4, 0), /* PR_SET_SECCOMP */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 38u,         3, 0), /* PR_SET_NO_NEW_PRIVS */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 39u,         2, 0), /* PR_GET_NO_NEW_PRIVS */
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0x41555856u, 1, 0), /* PR_GET_AUXV */
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW),
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
++		};
++		return add_statements(program, 10, statements);
++	}
++
++	if (ioctl_fastpath && syscall == getsockopt_nr) {
++		/* fake_id0 only intercepts getsockopt(fd, SOL_SOCKET=1, SO_PEERCRED=17, ...). */
++		struct sock_filter statements[7] = {
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, (uint32_t) syscall, 0, 6),
++			BPF_STMT(BPF_LD  + BPF_W   + BPF_ABS, (uint32_t) offsetof(struct seccomp_data, args[1])),
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 1u,  0, 2), /* SOL_SOCKET */
++			BPF_STMT(BPF_LD  + BPF_W   + BPF_ABS, (uint32_t) offsetof(struct seccomp_data, args[2])),
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 17u, 1, 0), /* SO_PEERCRED */
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW),
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
++		};
++		return add_statements(program, 7, statements);
++	}
++
++	if (sock_fastpath && (syscall == sendto_nr || syscall == recvfrom_nr)) {
++		/* Connected sockets pass dest_addr/src_addr == NULL (args[4] == 0):
++		 * allow them directly in kernel without ptrace round-trips. */
++		struct sock_filter statements[7] = {
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, (uint32_t) syscall, 0, 6),
++			BPF_STMT(BPF_LD  + BPF_W   + BPF_ABS, (uint32_t) offsetof(struct seccomp_data, args[4])),
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0, 0, 3),
++			BPF_STMT(BPF_LD  + BPF_W   + BPF_ABS, (uint32_t) (offsetof(struct seccomp_data, args[4]) + 4)),
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0, 0, 1),
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW),
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
++		};
++		return add_statements(program, 7, statements);
++	}
++
++	if (sock_fastpath && syscall == recvmsg_nr) {
++		/* Connected AF_UNIX stream sockets (Wayland, PulseAudio, Wine) pass
++		 * MSG_CMSG_CLOEXEC (0x40000000) in flags (args[2]). Netlink and
++		 * unconnected datagrams remain traced. PR_sendmsg MUST stay traced:
++		 * seccomp-BPF cannot inspect msghdr->msg_control, and fake_id0 must
++		 * rewrite SCM_CREDENTIALS uid/gid (e.g. PulseAudio/D-Bus handshake)
++		 * or the kernel rejects sendmsg(..., MSG_NOSIGNAL) with EPERM. */
++		struct sock_filter statements[5] = {
++			BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, (uint32_t) syscall, 0, 4),
++			BPF_STMT(BPF_LD  + BPF_W   + BPF_ABS, (uint32_t) offsetof(struct seccomp_data, args[2])),
++			BPF_JUMP(BPF_JMP + BPF_JSET + BPF_K, 0x40000000u, 0, 1),
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW),
++			BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
++		};
++		return add_statements(program, 5, statements);
++	}
++#else
++	(void) ioctl_fastpath; (void) sock_fastpath;
++	(void) ioctl_nr; (void) sendto_nr; (void) recvfrom_nr;
++	(void) recvmsg_nr;
++	(void) prctl_nr; (void) getsockopt_nr;
++#endif
++
+ 	#define LENGTH_TRACE_SYSCALL 2
+ 	struct sock_filter statements[LENGTH_TRACE_SYSCALL] = {
+ 		/* Compare the accumulator with the expected syscall:
+@@ -123,11 +220,9 @@ static int add_trace_syscall(struct sock_fprog *program, word_t syscall, int fla
+ 
+ /**
+  * Append to @program->filter the statements that allow anything (if
+- * unfiltered).  Note that @nb_traced_syscalls is used to make a
+- * sanity check.  This function returns -errno if an error occurred,
+- * otherwise 0.
++ * unfiltered) and patch the arch-skip jump emitted by start_arch_section().
+  */
+-static int end_arch_section(struct sock_fprog *program, size_t nb_traced_syscalls)
++static int end_arch_section(struct sock_fprog *program, size_t jump_idx)
+ {
+ 	int status;
+ 
+@@ -142,32 +237,27 @@ static int end_arch_section(struct sock_fprog *program, size_t nb_traced_syscall
+ 	if (status < 0)
+ 		return status;
+ 
+-	/* Sanity check, see start_arch_section().  */
+-	if (   talloc_array_length(program->filter) - program->len
+-	    != LENGTH_END_SECTION + nb_traced_syscalls * LENGTH_TRACE_SYSCALL)
++	size_t section_len = talloc_array_length(program->filter) - program->len;
++	if (section_len > UINT32_MAX - 1)
+ 		return -ERANGE;
++	program->filter[jump_idx].k = (uint32_t) (section_len + 1);
+ 
+ 	return 0;
+ }
+ 
+ /**
+  * Append to @program->filter the statements that check the current
+- * @architecture.  Note that @nb_traced_syscalls is used to make a
+- * sanity check.  This function returns -errno if an error occurred,
+- * otherwise 0.
++ * @architecture.  Stores the index of the arch-skip jump in @jump_idx_out.
+  */
+-static int start_arch_section(struct sock_fprog *program, uint32_t arch, size_t nb_traced_syscalls)
++static int start_arch_section(struct sock_fprog *program, uint32_t arch, size_t *jump_idx_out)
+ {
+ 	const size_t arch_offset    = offsetof(struct seccomp_data, arch);
+ 	const size_t syscall_offset = offsetof(struct seccomp_data, nr);
+-	const size_t section_length = LENGTH_END_SECTION +
+-					nb_traced_syscalls * LENGTH_TRACE_SYSCALL;
+ 	int status;
+ 
+ 	/* Sanity checks.  */
+ 	if (   arch_offset    > UINT32_MAX
+-	    || syscall_offset > UINT32_MAX
+-	    || section_length > UINT32_MAX - 1)
++	    || syscall_offset > UINT32_MAX)
+ 		return -ERANGE;
+ 
+ 	#define LENGTH_START_SECTION 4
+@@ -182,22 +272,20 @@ static int start_arch_section(struct sock_fprog *program, uint32_t arch, size_t
+ 		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, arch, 1, 0),
+ 
+ 		/* This is not the expected architecture, so jump
+-		 * unconditionally to the end of this section.  */
+-		BPF_STMT(BPF_JMP + BPF_JA + BPF_K, section_length + 1),
++		 * unconditionally to the end of this section (patched in end_arch_section).  */
++		BPF_STMT(BPF_JMP + BPF_JA + BPF_K, 0),
+ 
+ 		/* This is the expected architecture, so load the
+ 		 * current syscall into the accumulator.  */
+ 		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, syscall_offset)
+ 	};
+ 
+-	DEBUG_FILTER("FILTER: if arch == %ld, up to %zdth statement\n",
+-		arch, nb_traced_syscalls);
+-
++	size_t base = talloc_array_length(program->filter);
+ 	status = add_statements(program, LENGTH_START_SECTION, statements);
+ 	if (status < 0)
+ 		return status;
+ 
+-	/* See the sanity check in end_arch_section().  */
++	*jump_idx_out = base + 2;
+ 	program->len = talloc_array_length(program->filter);
+ 
+ 	return 0;
+@@ -256,9 +344,10 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
+ 	size_t nb_archs = sizeof(seccomp_archs) / sizeof(SeccompArch);
+ 
+ 	struct sock_fprog program = { .len = 0, .filter = NULL };
+-	size_t nb_traced_syscalls;
+ 	size_t i, j, k;
+ 	int status;
++	bool want_ioctl_fastpath = getenv("PROOT_NO_IOCTL_FASTPATH") == NULL;
++	bool want_sock_fastpath = getenv("PROOT_NO_SOCKET_FASTPATH") == NULL;
+ 
+ 	status = new_program_filter(&program);
+ 	if (status < 0)
+@@ -267,39 +356,49 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
+ 	/* For each handled architectures */
+ 	for (i = 0; i < nb_archs; i++) {
+ 		word_t syscall;
+-
+-		nb_traced_syscalls = 0;
+-
+-		/* Pre-compute the number of traced syscalls for this architecture.  */
+-		for (j = 0; j < seccomp_archs[i].nb_abis; j++) {
+-			for (k = 0; sysnums[k].value != PR_void; k++) {
+-				syscall = detranslate_sysnum(seccomp_archs[i].abis[j], sysnums[k].value);
+-				if (syscall != SYSCALL_AVOIDER)
+-					nb_traced_syscalls++;
+-			}
+-		}
++		size_t jump_idx = 0;
++#ifdef AUDIT_ARCH_AARCH64
++		bool is_aarch64 = (seccomp_archs[i].value == AUDIT_ARCH_AARCH64);
++#else
++		bool is_aarch64 = false;
++#endif
+ 
+ 		/* Filter: if handled architecture */
+-		status = start_arch_section(&program, seccomp_archs[i].value, nb_traced_syscalls);
++		status = start_arch_section(&program, seccomp_archs[i].value, &jump_idx);
+ 		if (status < 0)
+ 			goto end;
+ 
+ 		for (j = 0; j < seccomp_archs[i].nb_abis; j++) {
++			word_t ioctl_nr = detranslate_sysnum(seccomp_archs[i].abis[j], PR_ioctl);
++			word_t sendto_nr = detranslate_sysnum(seccomp_archs[i].abis[j], PR_sendto);
++			word_t recvfrom_nr = detranslate_sysnum(seccomp_archs[i].abis[j], PR_recvfrom);
++			word_t recvmsg_nr = detranslate_sysnum(seccomp_archs[i].abis[j], PR_recvmsg);
++			word_t prctl_nr = detranslate_sysnum(seccomp_archs[i].abis[j], PR_prctl);
++			word_t getsockopt_nr = detranslate_sysnum(seccomp_archs[i].abis[j], PR_getsockopt);
+ 			for (k = 0; sysnums[k].value != PR_void; k++) {
+ 				/* Get the architecture specific syscall number.  */
+ 				syscall = detranslate_sysnum(seccomp_archs[i].abis[j], sysnums[k].value);
+ 				if (syscall == SYSCALL_AVOIDER)
+ 					continue;
+ 
++				bool use_ioctl_fp = is_aarch64 && want_ioctl_fastpath &&
++						    (sysnums[k].flags & FILTER_SYSEXIT) == 0;
++				bool use_sock_fp = is_aarch64 && want_sock_fastpath &&
++						   (sysnums[k].flags & FILTER_SYSEXIT) == 0;
++
+ 				/* Filter: trace if handled syscall */
+-				status = add_trace_syscall(&program, syscall, sysnums[k].flags);
++				status = add_trace_syscall(&program, syscall, sysnums[k].flags,
++							   use_ioctl_fp, use_sock_fp,
++							   ioctl_nr, sendto_nr, recvfrom_nr,
++							   recvmsg_nr,
++							   prctl_nr, getsockopt_nr);
+ 				if (status < 0)
+ 					goto end;
+ 			}
+ 		}
+ 
+ 		/* Filter: allow untraced syscalls for this architecture */
+-		status = end_arch_section(&program, nb_traced_syscalls);
++		status = end_arch_section(&program, jump_idx);
+ 		if (status < 0)
+ 			goto end;
+ 	}
+diff --git a/src/syscall/syscall.c b/src/syscall/syscall.c
+index 15bc8fe..546c53c 100644
+--- a/src/syscall/syscall.c
++++ b/src/syscall/syscall.c
+@@ -24,6 +24,11 @@
+ #include <limits.h>      /* PATH_MAX, */
+ #include <string.h>      /* strlen(3), */
+ #include <errno.h>       /* errno(3), E* */
++#include <stdio.h>       /* fopen(3), fprintf(3), */
++#include <stdlib.h>      /* getenv(3), */
++#include <stdint.h>      /* uint64_t, */
++#include <time.h>        /* clock_gettime(2), */
++#include <unistd.h>      /* access(2), getpid(2), */
+ 
+ #include "syscall/syscall.h"
+ #include "syscall/chain.h"
+@@ -33,6 +38,98 @@
+ #include "tracee/mem.h"
+ #include "cli/note.h"
+ 
++/* Optional env/flag-gated syscall stop histogram for profiling PRoot overhead.
++ * Zero cost when disabled (single branch on static int). Enable by creating
++ * $PROOT_TMP_DIR/trace_stats or setting PROOT_TRACE_STATS=1. */
++static void svbox_record_syscall_stat(const Tracee *tracee, bool is_enter)
++{
++	static int mode = -1;
++	static char out_path[PATH_MAX];
++	static uint64_t enter_cnt[512];
++	static uint64_t exit_cnt[512];
++	static uint64_t total_stops = 0;
++	static uint64_t last_ns = 0;
++	static char last_openat_path[256];
++
++	if (__builtin_expect(mode == 0, 1))
++		return;
++	if (mode < 0) {
++		const char *env = getenv("PROOT_TRACE_STATS");
++		const char *tmp = getenv("PROOT_TMP_DIR");
++		char flag_path[PATH_MAX];
++		bool on = (env != NULL && env[0] != '\0' && strcmp(env, "0") != 0);
++		if (!on && tmp != NULL && tmp[0] != '\0') {
++			snprintf(flag_path, sizeof(flag_path), "%s/trace_stats", tmp);
++			on = (access(flag_path, F_OK) == 0);
++		}
++		if (!on) {
++			mode = 0;
++			return;
++		}
++		if (tmp != NULL && tmp[0] != '\0')
++			snprintf(out_path, sizeof(out_path), "%s/proot-stats-%d.log", tmp, (int) getpid());
++		else
++			snprintf(out_path, sizeof(out_path), "/tmp/proot-stats-%d.log", (int) getpid());
++		struct timespec ts;
++		clock_gettime(CLOCK_MONOTONIC, &ts);
++		last_ns = (uint64_t) ts.tv_sec * 1000000000ULL + (uint64_t) ts.tv_nsec;
++		mode = 1;
++	}
++
++	word_t raw_nr = peek_reg(tracee, is_enter ? CURRENT : ORIGINAL, SYSARG_NUM);
++	unsigned int idx = (raw_nr < 511) ? (unsigned int) raw_nr : 511u;
++	if (is_enter) {
++		enter_cnt[idx]++;
++		if (idx == 56u && (enter_cnt[idx] & 255u) == 1u) {
++			word_t paddr = peek_reg(tracee, CURRENT, SYSARG_2);
++			if (paddr != 0) {
++				int n = read_string(tracee, last_openat_path, paddr, sizeof(last_openat_path));
++				if (n <= 0) last_openat_path[0] = '\0';
++				else last_openat_path[sizeof(last_openat_path) - 1] = '\0';
++			}
++		}
++	}
++	else
++		exit_cnt[idx]++;
++	total_stops++;
++
++	if ((total_stops & 255u) != 0)
++		return;
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	uint64_t now_ns = (uint64_t) ts.tv_sec * 1000000000ULL + (uint64_t) ts.tv_nsec;
++	if (now_ns - last_ns < 3000000000ULL)
++		return;
++	double dt = (double) (now_ns - last_ns) / 1e9;
++	last_ns = now_ns;
++
++	FILE *fp = fopen(out_path, "a");
++	if (fp != NULL) {
++		uint64_t tot = 0;
++		for (int i = 0; i < 512; i++) tot += enter_cnt[i] + exit_cnt[i];
++		fprintf(fp, "=== dt=%.2fs total=%llu (%.0f/s) sample_openat=%s ===\n",
++			dt, (unsigned long long) tot, tot / dt,
++			last_openat_path[0] ? last_openat_path : "<none>");
++		for (int top = 0; top < 14; top++) {
++			int best = -1;
++			uint64_t best_v = 0;
++			for (int i = 0; i < 512; i++) {
++				uint64_t v = enter_cnt[i] + exit_cnt[i];
++				if (v > best_v) { best_v = v; best = i; }
++			}
++			if (best < 0 || best_v == 0) break;
++			fprintf(fp, "  nr=%3d total=%7llu (%6.0f/s) enter=%7llu exit=%7llu\n",
++				best, (unsigned long long) best_v, best_v / dt,
++				(unsigned long long) enter_cnt[best], (unsigned long long) exit_cnt[best]);
++			enter_cnt[best] = 0;
++			exit_cnt[best] = 0;
++		}
++		memset(enter_cnt, 0, sizeof(enter_cnt));
++		memset(exit_cnt, 0, sizeof(exit_cnt));
++		fclose(fp);
++	}
++}
++
+ /**
+  * Copy in @path a C string (PATH_MAX bytes max.) from the @tracee's
+  * memory address space pointed to by the @reg argument of the
+@@ -151,6 +248,8 @@ void translate_syscall(Tracee *tracee)
+ 	}
+ 	tracee->regs_fetched_at_stop = false;
+ 
++	svbox_record_syscall_stat(tracee, is_enter_stage);
++
+ 	int suppressed_syscall_status = 0;
+ 
+ 	if (is_enter_stage) {

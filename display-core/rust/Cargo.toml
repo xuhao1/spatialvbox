@@ -1,0 +1,45 @@
+[package]
+name = "spatialvbox-display"
+version = "0.1.0"
+edition = "2021"
+description = "SpatialVBox DisplayCore: WindowedCompositor (embedded X11) and ScanoutSink seams, damage-driven presenter, lock-free input channel"
+license = "MIT"
+publish = false
+
+[lib]
+name = "svbox_display"
+path = "src/lib.rs"
+# cdylib: libsvbox_display.so loaded over JNI by the `:core` process (presenter, X11 client) and by
+# the UI process (input channel producer, cursor plane reader). rlib: host unit tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+miniz_oxide = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+x11rb = { version = "0.13", default-features = false, features = ["damage", "xfixes", "xtest", "randr"] }
+# The embedded Wayland compositor: wire protocol and generated interfaces in pure Rust (no
+# libwayland, no C dependency), so the Android build stays a plain cargo cross-compile.
+wayland-server = { version = "0.31", default-features = false }
+wayland-protocols = { version = "0.32", default-features = false, features = ["server", "staging", "unstable"] }
+wayland-scanner = "0.31"
+wayland-backend = "0.3"
+
+[dev-dependencies]
+# Host tests drive the compositor with a real Wayland client over a socket pair.
+wayland-client = { version = "0.31", default-features = false }
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "server", "staging", "unstable"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = "0.3"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

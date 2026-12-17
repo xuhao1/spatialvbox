@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- sshd / PortGate sockets, DNS and interface facts for NetManager, mDNS advertisement. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Remote-development stay-awake: PARTIAL_WAKE_LOCK + WifiLock while the display is off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android Virtualization Framework. Not granted to ordinary apps on today's ROMs; declared
+         so the AVF observer can report their state, and so a ROM (or `adb shell pm grant`, they
+         carry the `development` flag in AOSP) can grant them without a new build. -->
+    <uses-permission android:name="android.permission.MANAGE_VIRTUAL_MACHINE" />
+    <uses-permission android:name="android.permission.USE_CUSTOM_VIRTUAL_MACHINE" />
+
+    <!-- Package visibility for the AVF observer: Android 16's Linux Terminal app. -->
+    <queries>
+        <package android:name="com.android.virtualization.terminal" />
+    </queries>
+
+    <application>
+        <!-- The resident `:core` process. A specialUse foreground service keeps it unfrozen when
+             the headset sleeps and puts it in the `foreground` cpuset (CPUs 0-3); dataSync would
+             be stopped after six hours on Android 15+. -->
+        <service
+            android:name=".RuntimeCoreService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":core">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a user-started local Linux environment and its SSH sessions running while the headset display is off" />
+        </service>
+    </application>
+</manifest>

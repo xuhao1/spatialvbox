@@ -1,0 +1,135 @@
+#!/bin/sh
+# svbox-hud: generates the zero-fork MangoHud overlay config for this device and provides
+# on-demand Adreno/KGSL telemetry helpers (MangoHud only knows desktop PCI GPUs and hwmon).
+# Everything printed is read live or from what is installed, nothing is a fixed label:
+#
+#   svbox-hud prepare      once per session: probe GPU/stack/VKD3D/net and write /tmp/svbox-hud.conf
+#   svbox-hud gpu          "Turnip Adreno (TM) 840 · 63%"   driver's device name, KGSL busy time
+#   svbox-hud stack        "FEX-Emu 2612 · GE-Proton11-17"
+#   svbox-hud vkd3d        "VKD3D-Proton v3.2 (D3D12 on Vulkan)"
+#   svbox-hud vram [pid]   GPU memory mapped by the game process, and of the whole system
+#   svbox-hud temp         hottest GPU and CPU sensor
+#   svbox-hud net          network mode of the VM right now (the offline proof shows "none")
+CACHE=/tmp/svbox-hud.env
+CONF=/tmp/svbox-hud.conf
+[ -f "$CACHE" ] && . "$CACHE"
+case "${1:-}" in
+  prepare)
+    name="$(env -u DISPLAY -u WAYLAND_DISPLAY MANGOHUD=0 vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p' | head -1)"
+    name="${name:-$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)}"
+    proton="$(basename "$(readlink -f /opt/svbox/proton/current 2>/dev/null)" | sed 's/-aarch64$//')"
+    vkd3d="$(strings /opt/svbox/proton/current/files/lib/wine/vkd3d-proton/x86_64-windows/d3d12core.dll 2>/dev/null | grep -m1 -o 'v[0-9]\+\.[0-9]\+[0-9.]*' | head -1)"
+    fex="$(FEXGetConfig --version 2>/dev/null | head -1)"
+    net="$(cat /run/svbox/net-mode 2>/dev/null || echo "${SVBOX_NET_MODE:-?}")"
+    gpu_zones=""; cpu_zones=""
+    for zone in /sys/class/thermal/thermal_zone*; do
+      read -r type < "$zone/type" 2>/dev/null || continue
+      case "$type" in
+        gpuss-*) gpu_zones="$gpu_zones $zone/temp" ;;
+        cpu-[0-9]-*) cpu_zones="$cpu_zones $zone/temp" ;;
+      esac
+    done
+    stack="FEX-Emu ${fex:-?} · ${proton:-no Proton}"
+    vkd3d_line="VKD3D-Proton ${vkd3d:-?} (D3D12 on Vulkan)"
+    {
+      echo "HUD_GPU='${name:-Adreno}'"
+      echo "HUD_STACK='$stack'"
+      echo "HUD_VKD3D='$vkd3d_line'"
+      echo "HUD_GPU_ZONES='${gpu_zones# }'"
+      echo "HUD_CPU_ZONES='${cpu_zones# }'"
+    } > "$CACHE"
+    if [ "${SVBOX_HUD_LIVE_EXEC:-0}" = 1 ]; then
+      cat > "$CONF" <<EOF
+legacy_layout=false
+position=top-left
+font_size=22
+background_alpha=0.55
+round_corners=6
+toggle_hud=Shift_R+F12
+fps_sampling_period=1000
+
+custom_text_center=SpatialVBox · PICO Space Pro
+custom_text=GPU
+exec=/opt/svbox/stage4/bin/svbox-hud gpu
+vulkan_driver
+engine_version
+arch
+custom_text=Stack
+custom_text=$stack
+custom_text=$vkd3d_line
+wine
+ram
+custom_text=VRAM
+exec=/opt/svbox/stage4/bin/svbox-hud vram
+custom_text=Temp
+exec=/opt/svbox/stage4/bin/svbox-hud temp
+fps
+frametime
+frame_timing=1
+resolution
+custom_text=Network: $net
+EOF
+    else
+      # Default zero-fork overlay: static hardware/stack labels + MangoHud native counters.
+      cat > "$CONF" <<EOF
+legacy_layout=false
+position=top-left
+font_size=22
+background_alpha=0.55
+round_corners=6
+toggle_hud=Shift_R+F12
+fps_sampling_period=1000
+
+custom_text_center=SpatialVBox · PICO Space Pro
+custom_text=${name:-Adreno}
+vulkan_driver
+engine_version
+arch
+custom_text=$stack
+custom_text=$vkd3d_line
+wine
+ram
+fps
+frametime
+frame_timing=1
+resolution
+custom_text=Network: $net
+EOF
+    fi
+    ;;
+  gpu)
+    busy=""
+    if read -r active total < /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null && [ "${total:-0}" -gt 0 ]; then busy=" · $((active * 100 / total))%"; fi
+    echo "${HUD_GPU:-Adreno}$busy"
+    ;;
+  stack) echo "${HUD_STACK:-}" ;;
+  vkd3d) echo "${HUD_VKD3D:-}" ;;
+  vram)
+    # The game is the grandparent of this shell when MangoHud runs it; any pid can be given.
+    pid="${2:-$(awk '{print $4}' "/proc/$PPID/stat" 2>/dev/null)}"
+    own=0
+    for range in $(grep kgsl-3d0 "/proc/${pid:-self}/maps" 2>/dev/null | cut -d' ' -f1); do
+      own=$((own + 0x${range#*-} - 0x${range%-*}))
+    done
+    system="$(sed -n 's/^GfxTotal:[[:space:]]*\([0-9]*\) kB/\1/p' /proc/meminfo)"
+    echo "$((own / 1048576)) MiB game · $(( ${system:-0} / 1024 )) MiB system"
+    ;;
+  temp)
+    gpu=0; cpu=0
+    if [ -n "${HUD_GPU_ZONES:-}" ] || [ -n "${HUD_CPU_ZONES:-}" ]; then
+      for f in $HUD_GPU_ZONES; do read -r t < "$f" 2>/dev/null && [ "$t" -gt "$gpu" ] && gpu=$t; done
+      for f in $HUD_CPU_ZONES; do read -r t < "$f" 2>/dev/null && [ "$t" -gt "$cpu" ] && cpu=$t; done
+    else
+      for zone in /sys/class/thermal/thermal_zone*; do
+        read -r type < "$zone/type" 2>/dev/null || continue
+        case "$type" in
+          gpuss-*) read -r t < "$zone/temp" 2>/dev/null && [ "$t" -gt "$gpu" ] && gpu=$t ;;
+          cpu-[0-9]-*) read -r t < "$zone/temp" 2>/dev/null && [ "$t" -gt "$cpu" ] && cpu=$t ;;
+        esac
+      done
+    fi
+    echo "GPU $((gpu / 1000))°C · CPU $((cpu / 1000))°C"
+    ;;
+  net) cat /run/svbox/net-mode 2>/dev/null || echo "${SVBOX_NET_MODE:-?}" ;;
+  *) sed -n '2,13p' "$0" ;;
+esac

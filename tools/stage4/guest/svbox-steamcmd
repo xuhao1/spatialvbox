@@ -1,0 +1,26 @@
+#!/bin/sh
+# svbox-steamcmd: Valve's command-line Steam client (32-bit x86, under FEX-Emu) as the user
+# `svbox`. It is the way to log into Steam and download a game ON the headset: unlike the
+# graphical client it needs no container, so the missing user namespaces do not stop it.
+#
+#   svbox-steamcmd [steamcmd arguments...]            an interactive "Steam>" prompt without any
+#   svbox-steamcmd --install <appid> [directory]      log in at the prompt it opens, then it
+#                                                     downloads the WINDOWS build of the game
+#
+# Example (Cyberpunk 2077, about 70 GB; your password and Steam Guard code are typed into
+# steamcmd itself and go nowhere else):
+#   svbox-steamcmd --install 1091500 "/workspace/steamapps/common/Cyberpunk 2077"
+set -eu
+DIR=/home/svbox/steamcmd
+[ -x "$DIR/steamcmd.sh" ] || { echo "steamcmd is not installed: tools/stage4/install-steam.sh" >&2; exit 1; }
+export HOME=/home/svbox USER=svbox LOGNAME=svbox
+unset LD_PRELOAD WAYLAND_DISPLAY
+if [ "${1:-}" = "--install" ]; then
+  APP="${2:?app id}"; TARGET="${3:-/workspace/steamapps/common/app-$APP}"
+  mkdir -p "$TARGET"; chown -R svbox:svbox "$TARGET" 2>/dev/null || true
+  printf 'Steam account name: '; read -r ACCOUNT
+  # force_install_dir must come before login; the platform override selects the Windows depots.
+  set -- +@sSteamCmdForcePlatformType windows +force_install_dir "$TARGET" +login "$ACCOUNT" +app_update "$APP" validate +quit
+fi
+cd "$DIR"
+exec setpriv --reuid 1000 --regid 1000 --clear-groups FEXBash -c 'cd /home/svbox/steamcmd && exec ./steamcmd.sh "$@"' steamcmd "$@"

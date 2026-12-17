@@ -1,0 +1,13 @@
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "svbox-proton"
+    {
+      "install_path" "."
+      "display_name" "SpatialVBox Proton (ARM64, no container)"
+      "from_oslist"  "windows"
+      "to_oslist"    "linux"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "home-overview",
+    "page": "/",
+    "viewport": [
+      1440,
+      900
+    ],
+    "theme": "dark",
+    "wait": 1500,
+    "annotate": [
+      {
+        "selector": "h1",
+        "label": "1"
+      }
+    ],
+    "caption": {
+      "zh": "首页界面速览",
+      "en": "Home page overview"
+    }
+  }
+]

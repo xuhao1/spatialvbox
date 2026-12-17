@@ -1,0 +1,83 @@
+{
+  "_comment": "Cyberpunk 2077 Patch 2.5 UserSettings.json option reference (verified against real version=152 94 KB UserSettings.json on PICO Space Pro). IMPORTANT: do NOT pre-seed a partial file before first launch — Patch 2.5 flags incomplete UserSettings.json as corrupted. Let the game write its full file on first start, then run apply-settings.py to merge settings-720p-low.json (0 refused, 0 missing).",
+  "version": 152,
+  "data": [
+    {
+      "group_name": "/video/display",
+      "options": [
+        { "name": "Resolution", "value": "1280x720" },
+        { "name": "WindowMode", "value": "Fullscreen" },
+        { "name": "VSync", "value": "UI-Settings-Video-QualitySetting-Off" },
+        { "name": "MaximumFPS_OnOff", "value": true },
+        { "name": "MaximumFPS_Value", "value": 30 },
+        { "name": "HDRModes", "value": "None" }
+      ]
+    },
+    {
+      "group_name": "/graphics/presets",
+      "options": [
+        { "name": "ResolutionScaling", "value": "FSR2" },
+        { "name": "FSR2", "value": "Ultra Performance" },
+        { "name": "FSR3", "value": "Ultra Performance" },
+        { "name": "FSR3_FrameGeneration", "value": false },
+        { "name": "DLSSFrameGen", "value": false },
+        { "name": "DynamicResolutionScaling", "value": false },
+        { "name": "DLSS", "value": "Off" },
+        { "name": "XESS", "value": "Off" },
+        { "name": "TextureQuality", "value": "Low" }
+      ]
+    },
+    {
+      "group_name": "/graphics/raytracing",
+      "options": [
+        { "name": "RayTracing", "value": false },
+        { "name": "RayTracedReflections", "value": false },
+        { "name": "RayTracedSunShadows", "value": false },
+        { "name": "RayTracedLocalShadows", "value": false },
+        { "name": "RayTracedLighting", "value": "Off" },
+        { "name": "RayTracedPathTracing", "value": false }
+      ]
+    },
+    {
+      "group_name": "/graphics/basic",
+      "options": [
+        { "name": "FieldOfView", "value": 80 },
+        { "name": "FilmGrain", "value": false },
+        { "name": "ChromaticAberration", "value": false },
+        { "name": "DepthOfField", "value": false },
+        { "name": "LensFlares", "value": false },
+        { "name": "MotionBlur", "value": "Off" }
+      ]
+    },
+    {
+      "group_name": "/graphics/advanced",
+      "options": [
+        { "name": "ContactShadows", "value": false },
+        { "name": "FacialTangentUpdates", "value": false },
+        { "name": "Anisotropy", "value": 1 },
+        { "name": "ShadowMeshQuality", "value": "Low" },
+        { "name": "LocalShadowsQuality", "value": "Off" },
+        { "name": "CascadedShadowsRange", "value": "Low" },
+        { "name": "CascadedShadowsResolution", "value": "Low" },
+        { "name": "DistantShadowsResolution", "value": "Low" },
+        { "name": "VolumetricFogResolution", "value": "Low" },
+        { "name": "VolumetricCloudsQuality", "value": "Off" },
+        { "name": "MaxDynamicDecals", "value": "Low" },
+        { "name": "ScreenSpaceReflectionsQuality", "value": "Off" },
+        { "name": "SubsurfaceScatteringQuality", "value": "Low" },
+        { "name": "AmbientOcclusion", "value": "Off" },
+        { "name": "ColorPrecision", "value": "Medium" },
+        { "name": "MirrorQuality", "value": "Low" },
+        { "name": "LODPreset", "value": "Low" }
+      ]
+    },
+    {
+      "group_name": "/gameplay/performance",
+      "options": [
+        { "name": "CrowdDensity", "value": "Low" },
+        { "name": "HDDMode", "value": "On" },
+        { "name": "SlowHDD", "value": true }
+      ]
+    }
+  ]
+}

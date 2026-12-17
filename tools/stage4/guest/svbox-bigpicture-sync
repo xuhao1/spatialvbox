@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""Synchronizes SpatialVBox's local Steam library and demos into Pegasus Frontend + gameOS.
+
+Generates:
+  - ~/.config/pegasus-frontend/settings.txt   (gameOS theme, fullscreen, mouse+gamepad support)
+  - ~/.config/pegasus-frontend/game_dirs.txt  (points to metafiles/spatialvbox)
+  - ~/.config/pegasus-frontend/metafiles/spatialvbox/metadata.pegasus.txt + launch-*.sh
+  - /workspace/.svbox-bigpicture/media/<id>/{boxfront,background,logo}.{jpg,png,svg}
+
+Runs in < 100 ms when artwork is cached and works 100% offline.
+"""
+
+import html
+import os
+import re
+import shlex
+import shutil
+import stat
+import sys
+import urllib.request
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME", "/home/svbox"))
+CONFIG_DIR = HOME / ".config" / "pegasus-frontend"
+THEMES_DIR = CONFIG_DIR / "themes"
+META_ROOT = CONFIG_DIR / "metafiles"
+STEAM_META_DIR = META_ROOT / "steam"
+APPS_META_DIR = META_ROOT / "apps"
+MEDIA_ROOT = Path(os.environ.get("SVBOX_BIGPICTURE_MEDIA", "/workspace/.svbox-bigpicture/media"))
+OPT_THEME = Path("/opt/svbox/bigpicture/themes/gameOS")
+OFFLINE = os.environ.get("SVBOX_GAME_OFFLINE", "0") == "1"
+
+STEAMAPPS_DIRS = [
+    Path("/workspace/steamapps"),
+    HOME / ".local" / "share" / "Steam" / "steamapps",
+]
+
+# Known curated Steam titles with custom runners and descriptions.
+KNOWN_STEAM = {
+    "1091500": {
+        "name": "Cyberpunk 2077",
+        "developer": "CD PROJEKT RED",
+        "publisher": "CD PROJEKT RED",
+        "genre": "Action RPG",
+        "release": "2020-12-10",
+        "accent": "#FCEE09",
+        "accent2": "#00F0FF",
+        "bg1": "#11131D",
+        "bg2": "#2A1228",
+        "runner": "/opt/svbox/stage4/cyberpunk2077/run.sh",
+        "exe_check": "/workspace/steamapps/common/Cyberpunk 2077/bin/x64/Cyberpunk2077.exe",
+        "description": (
+            "Open-world action-adventure RPG set in Night City. Runs locally on PICO Space Pro "
+            "through FEX-Emu ARM64EC, GE-Proton, VKD3D-Proton and Mesa Turnip Vulkan."
+        ),
+    },
+    "2358720": {
+        "name": "Black Myth: Wukong",
+        "developer": "Game Science",
+        "publisher": "Game Science",
+        "genre": "Action RPG",
+        "release": "2024-08-20",
+        "accent": "#E6A832",
+        "accent2": "#8E4A24",
+        "bg1": "#151210",
+        "bg2": "#2B1E14",
+        "runner": None,
+        "exe_check": None,
+        "description": "Action RPG rooted in Chinese mythology, running via FEX-Emu and ARM64 Proton.",
+    },
+}
+
+SKIP_EXE_PATTERNS = re.compile(
+    r"(unins|redist|vcredist|dxsetup|crash|report|helper|setup|updater|launcher_helper|easyanticheat|battleye|ue4prereq|dotnet)",
+    re.IGNORECASE,
+)
+
+
+def parse_acf(path: Path) -> dict:
+    """Minimal Valve KeyValues parser for top-level keys of appmanifest_*.acf."""
+    result = {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return result
+    depth = 0
+    for line in text.splitlines():
+        s = line.strip()
+        if s == "{":
+            depth += 1
+            continue
+        if s == "}":
+            depth = max(0, depth - 1)
+            continue
+        if depth == 1:
+            m = re.match(r'^"([^"]+)"\s+"([^"]*)"$', s)
+            if m:
+                result[m.group(1).lower()] = m.group(2)
+    return result
+
+
+def find_game_executable(game_dir: Path) -> Path | None:
+    """Pick the most likely main .exe inside a Steam game's install directory."""
+    if not game_dir.is_dir():
+        return None
+    candidates = []
+    for root, dirs, files in os.walk(game_dir):
+        depth = len(Path(root).relative_to(game_dir).parts)
+        if depth > 4:
+            dirs[:] = []
+            continue
+        dirs[:] = [d for d in dirs if d.lower() not in {"_commonredist", "redist", "directx", "support", "crashreporter"}]
+        for f in files:
+            if not f.lower().endswith(".exe"):
+                continue
+            if SKIP_EXE_PATTERNS.search(f):
+                continue
+            p = Path(root) / f
+            try:
+                size = p.stat().st_size
+            except OSError:
+                continue
+            # Prefer larger executables closer to root or bin/x64, avoiding shipping stubs under 100 KB.
+            score = size
+            if "x64" in root.lower() or "win64" in root.lower():
+                score += 50_000_000
+            if "shipping" in f.lower():
+                score += 40_000_000
+            if depth <= 1:
+                score += 10_000_000
+            candidates.append((score, p))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def write_svg_artwork(
+    media_dir: Path,
+    title: str,
+    subtitle: str,
+    badge: str,
+    accent: str = "#38BDF8",
+    accent2: str = "#818CF8",
+    bg1: str = "#0B1120",
+    bg2: str = "#1E293B",
+) -> dict:
+    """Generate crisp SteamOS-style SVG cover, hero backdrop, and logo locally (zero dependencies)."""
+    media_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(MEDIA_ROOT.parent, 0o755)
+        os.chmod(MEDIA_ROOT, 0o755)
+        os.chmod(media_dir, 0o755)
+    except OSError:
+        pass
+    esc_title = html.escape(title)
+    esc_sub = html.escape(subtitle)
+    esc_badge = html.escape(badge)
+
+    # Split long titles cleanly across two lines for the 600x900 portrait card.
+    words = title.split()
+    lines = []
+    cur = ""
+    for w in words:
+        if cur and len(cur) + 1 + len(w) > 15:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    if cur:
+        lines.append(cur)
+    lines = lines[:3]
+    title_tspans = "".join(
+        f'<tspan x="48" dy="{0 if i == 0 else 58}">{html.escape(line)}</tspan>'
+        for i, line in enumerate(lines)
+    )
+    title_y = 640 - (len(lines) - 1) * 28
+
+    box_svg = media_dir / "boxfront.svg"
+    if not (media_dir / "boxfront.jpg").exists():
+        box_svg.write_text(
+            f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="{bg1}"/>
+      <stop offset="100%" stop-color="{bg2}"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="75%" cy="22%" r="60%">
+      <stop offset="0%" stop-color="{accent}" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="{accent2}" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="{bg1}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="{accent}"/>
+      <stop offset="100%" stop-color="{accent2}"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="900" fill="url(#bg)"/>
+  <rect width="600" height="900" fill="url(#glow)"/>
+  <g opacity="0.10" stroke="{accent}" stroke-width="1">
+    <line x1="0" y1="180" x2="600" y2="180"/>
+    <line x1="0" y1="360" x2="600" y2="360"/>
+    <line x1="0" y1="540" x2="600" y2="540"/>
+    <line x1="150" y1="0" x2="150" y2="900"/>
+    <line x1="300" y1="0" x2="300" y2="900"/>
+    <line x1="450" y1="0" x2="450" y2="900"/>
+  </g>
+  <rect x="48" y="54" width="240" height="40" rx="20" fill="#0F172A" fill-opacity="0.72" stroke="{accent}" stroke-opacity="0.65" stroke-width="1.5"/>
+  <text x="168" y="80" text-anchor="middle" fill="{accent}" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" letter-spacing="1.5">{esc_badge}</text>
+  <circle cx="465" cy="240" r="115" fill="none" stroke="{accent}" stroke-opacity="0.22" stroke-width="2"/>
+  <circle cx="465" cy="240" r="78" fill="none" stroke="{accent2}" stroke-opacity="0.32" stroke-width="2"/>
+  <polygon points="445,208 445,272 500,240" fill="{accent}" fill-opacity="0.88"/>
+  <rect x="48" y="{title_y - 68}" width="92" height="6" rx="3" fill="url(#bar)"/>
+  <text x="48" y="{title_y}" fill="#F8FAFC" font-family="DejaVu Sans, sans-serif" font-size="48" font-weight="700">{title_tspans}</text>
+  <text x="48" y="810" fill="#CBD5E1" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="500">{esc_sub}</text>
+  <text x="48" y="852" fill="#94A3B8" font-family="DejaVu Sans, sans-serif" font-size="16" letter-spacing="2">SPATIALVBOX · PICO SPACE PRO</text>
+</svg>
+""",
+            encoding="utf-8",
+        )
+
+    bg_svg = media_dir / "background.svg"
+    if not (media_dir / "background.jpg").exists():
+        bg_svg.write_text(
+            f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="hbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="{bg1}"/>
+      <stop offset="55%" stop-color="{bg2}"/>
+      <stop offset="100%" stop-color="#050814"/>
+    </linearGradient>
+    <radialGradient id="hglow1" cx="80%" cy="28%" r="48%">
+      <stop offset="0%" stop-color="{accent}" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="{bg1}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hglow2" cx="25%" cy="80%" r="42%">
+      <stop offset="0%" stop-color="{accent2}" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="{bg1}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#hbg)"/>
+  <rect width="1920" height="1080" fill="url(#hglow1)"/>
+  <rect width="1920" height="1080" fill="url(#hglow2)"/>
+  <path d="M 1100 0 L 1920 0 L 1920 1080 L 1380 1080 Z" fill="#0F172A" fill-opacity="0.32"/>
+  <circle cx="1520" cy="360" r="240" fill="none" stroke="{accent}" stroke-opacity="0.16" stroke-width="2"/>
+  <circle cx="1520" cy="360" r="150" fill="none" stroke="{accent2}" stroke-opacity="0.24" stroke-width="2"/>
+  <text x="1520" y="960" text-anchor="middle" fill="{accent}" fill-opacity="0.16" font-family="DejaVu Sans, sans-serif" font-size="42" font-weight="700" letter-spacing="10">{esc_badge}</text>
+</svg>
+""",
+            encoding="utf-8",
+        )
+
+    logo_svg = media_dir / "logo.svg"
+    if not (media_dir / "logo.png").exists():
+        logo_svg.write_text(
+            f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 180" width="800" height="180">
+  <rect x="8" y="128" width="120" height="6" rx="3" fill="{accent}"/>
+  <text x="8" y="98" fill="#F8FAFC" font-family="DejaVu Sans, sans-serif" font-size="60" font-weight="700">{esc_title}</text>
+  <text x="10" y="160" fill="{accent}" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="600" letter-spacing="3">{esc_badge}</text>
+</svg>
+""",
+            encoding="utf-8",
+        )
+
+    for p in (box_svg, bg_svg, logo_svg):
+        if p.exists():
+            try:
+                os.chmod(p, 0o644)
+            except OSError:
+                pass
+
+    return {
+        "boxFront": str(media_dir / ("boxfront.jpg" if (media_dir / "boxfront.jpg").exists() else "boxfront.svg")),
+        "background": str(media_dir / ("background.jpg" if (media_dir / "background.jpg").exists() else "background.svg")),
+        "logo": str(media_dir / ("logo.png" if (media_dir / "logo.png").exists() else "logo.svg")),
+    }
+
+
+def fetch_steam_artwork(appid: str, media_dir: Path) -> None:
+    """Best-effort download of Steam CDN cover/hero/logo into the local persistent cache."""
+    if OFFLINE:
+        return
+    media_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(MEDIA_ROOT.parent, 0o755)
+        os.chmod(MEDIA_ROOT, 0o755)
+        os.chmod(media_dir, 0o755)
+    except OSError:
+        pass
+    targets = [
+        ("boxfront.jpg", [
+            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900_2x.jpg",
+            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg",
+            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg",
+        ]),
+        ("background.jpg", [
+            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_hero.jpg",
+            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/page_bg_generated_v6b.jpg",
+        ]),
+        ("logo.png", [
+            f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/logo.png",
+        ]),
+    ]
+    for filename, urls in targets:
+        dest = media_dir / filename
+        if dest.exists() and dest.stat().st_size > 1024:
+            continue
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "SpatialVBox-BigPicture/1.0"})
+                with urllib.request.urlopen(req, timeout=2.5) as resp:
+                    data = resp.read(8 * 1024 * 1024)
+                if len(data) > 1024:
+                    dest.write_bytes(data)
+                    try:
+                        os.chmod(dest, 0o644)
+                    except OSError:
+                        pass
+                    break
+            except Exception:
+                continue
+
+
+def write_launcher(path: Path, body: str) -> None:
+    prelude = """#!/bin/sh
+# Restore hardware GL / MangoHud environment saved by svbox-bigpicture before execing games.
+unset LIBGL_ALWAYS_SOFTWARE MESA_GL_VERSION_OVERRIDE QSG_RENDER_LOOP
+if [ -n "${SVBOX_SAVED_GALLIUM_DRIVER:-}" ]; then export GALLIUM_DRIVER="$SVBOX_SAVED_GALLIUM_DRIVER"; else unset GALLIUM_DRIVER; fi
+if [ -n "${SVBOX_SAVED_MESA_LOADER:-}" ]; then export MESA_LOADER_DRIVER_OVERRIDE="$SVBOX_SAVED_MESA_LOADER"; else unset MESA_LOADER_DRIVER_OVERRIDE; fi
+if [ -n "${SVBOX_GAME_MANGOHUD:-}" ]; then export MANGOHUD="$SVBOX_GAME_MANGOHUD"; fi
+"""
+    path.write_text(prelude + body.strip() + "\n", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def ensure_pegasus_config() -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    THEMES_DIR.mkdir(parents=True, exist_ok=True)
+    STEAM_META_DIR.mkdir(parents=True, exist_ok=True)
+    APPS_META_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Remove legacy combined directory if present so Pegasus never sees duplicate entries.
+    legacy_dir = META_ROOT / "spatialvbox"
+    if legacy_dir.is_dir():
+        shutil.rmtree(legacy_dir, ignore_errors=True)
+
+    # Link gameOS theme into user's Pegasus themes directory.
+    target_theme = THEMES_DIR / "gameOS"
+    if OPT_THEME.is_dir() and not target_theme.exists():
+        try:
+            target_theme.symlink_to(OPT_THEME)
+        except OSError:
+            shutil.copytree(OPT_THEME, target_theme, dirs_exist_ok=True)
+
+    settings_path = CONFIG_DIR / "settings.txt"
+    settings_path.write_text(
+        "\n".join([
+            "# Managed by svbox-bigpicture-sync (SpatialVBox Steam Big Picture)",
+            "general.fullscreen: true",
+            "general.input-mouse-support: true",
+            "general.verify-files: false",
+            "general.theme: themes/gameOS",
+            "providers.steam.enabled: false",
+            "providers.desktop.enabled: false",
+            "providers.pegasus_metafiles.enabled: true",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+
+    game_dirs = CONFIG_DIR / "game_dirs.txt"
+    game_dirs.write_text(f"{STEAM_META_DIR}\n{APPS_META_DIR}\n", encoding="utf-8")
+
+
+def discover_steam_games() -> list[dict]:
+    games = []
+    seen_appids = set()
+
+    for steamapps in STEAMAPPS_DIRS:
+        if not steamapps.is_dir():
+            continue
+        for acf in sorted(steamapps.glob("appmanifest_*.acf")):
+            info = parse_acf(acf)
+            appid = info.get("appid", "").strip()
+            name = info.get("name", "").strip()
+            installdir = info.get("installdir", "").strip()
+            if not appid or not name or appid in seen_appids:
+                continue
+            # Skip Proton / Steamworks runtime redistributables.
+            if any(skip in name.lower() for skip in ("proton ", "steamworks common", "steam linux runtime")):
+                continue
+            seen_appids.add(appid)
+            known = KNOWN_STEAM.get(appid, {})
+            game_dir = steamapps / "common" / installdir
+            script = STEAM_META_DIR / f"launch-steam-{appid}.sh"
+            if known.get("runner") and Path(known["runner"]).is_file():
+                write_launcher(
+                    script,
+                    f'exec {shlex.quote(known["runner"])} {shlex.quote(str(game_dir))}',
+                )
+            else:
+                exe = find_game_executable(game_dir)
+                if exe is None:
+                    continue
+                compat = steamapps / "compatdata" / appid
+                write_launcher(
+                    script,
+                    f"""
+cd {shlex.quote(str(exe.parent))}
+export SteamAppId={shlex.quote(appid)} SteamGameId={shlex.quote(appid)}
+export STEAM_COMPAT_DATA_PATH={shlex.quote(str(compat))}
+export MANGOHUD="${{MANGOHUD:-1}}"
+export SVBOX_WAYLAND_DISPLAY="${{SVBOX_WAYLAND_DISPLAY:-${{WAYLAND_DISPLAY:-}}}}"
+exec /opt/svbox/stage4/bin/svbox-proton-run waitforexitandrun {shlex.quote(str(exe))}
+""",
+                )
+            media_dir = MEDIA_ROOT / f"steam-{appid}"
+            fetch_steam_artwork(appid, media_dir)
+            art = write_svg_artwork(
+                media_dir,
+                title=name,
+                subtitle=f"Steam App {appid} · FEX + ARM64 Proton",
+                badge="STEAM LIBRARY",
+                accent=known.get("accent", "#38BDF8"),
+                accent2=known.get("accent2", "#6366F1"),
+                bg1=known.get("bg1", "#0B1120"),
+                bg2=known.get("bg2", "#1B2838"),
+            )
+            games.append({
+                "title": name,
+                "file": script.name,
+                "developer": known.get("developer", "Steam"),
+                "genre": known.get("genre", "PC Game"),
+                "release": known.get("release", ""),
+                "description": known.get(
+                    "description",
+                    f"{name} (Steam AppID {appid}) running locally on PICO Space Pro via FEX-Emu and ARM64 Proton.",
+                ),
+                "assets": art,
+            })
+
+    # Always include Cyberpunk 2077 (either ready on /workspace or via the kit launcher).
+    if "1091500" not in seen_appids:
+        cp = KNOWN_STEAM["1091500"]
+        script = STEAM_META_DIR / "launch-steam-1091500.sh"
+        cp_installed = Path(cp["exe_check"]).is_file()
+        if Path(cp["runner"]).is_file():
+            write_launcher(script, f'exec {shlex.quote(cp["runner"])}')
+        else:
+            write_launcher(
+                script,
+                """
+MSG="Cyberpunk 2077 is not installed in /workspace/steamapps/common/Cyberpunk 2077 yet. Install with: svbox-steamcmd --install 1091500"
+echo "$MSG" >&2
+command -v xmessage >/dev/null 2>&1 && exec xmessage -center -timeout 60 "$MSG"
+exit 1
+""",
+            )
+        media_dir = MEDIA_ROOT / "steam-1091500"
+        fetch_steam_artwork("1091500", media_dir)
+        art = write_svg_artwork(
+            media_dir,
+            title=cp["name"],
+            subtitle="Ready · Native 720p FEX + Proton" if cp_installed else "Install via svbox-steamcmd --install 1091500",
+            badge="STEAM LIBRARY",
+            accent=cp["accent"],
+            accent2=cp["accent2"],
+            bg1=cp["bg1"],
+            bg2=cp["bg2"],
+        )
+        games.append({
+            "title": cp["name"],
+            "file": script.name,
+            "developer": cp["developer"],
+            "genre": cp["genre"],
+            "release": cp["release"],
+            "description": cp["description"],
+            "assets": art,
+        })
+
+    return games
+
+
+def discover_native_apps() -> list[dict]:
+    apps = []
+
+    def add_app(
+        slug: str,
+        title: str,
+        subtitle: str,
+        badge: str,
+        genre: str,
+        description: str,
+        cmd: str,
+        accent: str,
+        accent2: str,
+    ) -> None:
+        script = APPS_META_DIR / f"launch-app-{slug}.sh"
+        write_launcher(script, cmd)
+        art = write_svg_artwork(
+            MEDIA_ROOT / f"app-{slug}",
+            title=title,
+            subtitle=subtitle,
+            badge=badge,
+            accent=accent,
+            accent2=accent2,
+        )
+        apps.append({
+            "title": title,
+            "file": script.name,
+            "developer": "SpatialVBox",
+            "genre": genre,
+            "release": "2026-12-07",
+            "description": description,
+            "assets": art,
+        })
+
+    if Path("/opt/svbox/stage4/bin/d3d12-triangle.exe").is_file() and Path("/opt/svbox/stage4/bin/svbox-proton").is_file():
+        add_app(
+            "d3d12-triangle",
+            "Direct3D 12 Test",
+            "Proton + VKD3D-Proton + Turnip",
+            "DX12 DEMO",
+            "Graphics Benchmark",
+            "Zero-copy Direct3D 12 rendering test running through ARM64 GE-Proton, VKD3D-Proton and Turnip Vulkan.",
+            'export SVBOX_WAYLAND_DISPLAY="${SVBOX_WAYLAND_DISPLAY:-${WAYLAND_DISPLAY:-}}"\nexec /opt/svbox/stage4/bin/svbox-proton /opt/svbox/stage4/bin/d3d12-triangle.exe',
+            "#22D3EE",
+            "#3B82F6",
+        )
+
+    vkcube = shutil.which("vkcube-wayland") or shutil.which("vkcube")
+    if vkcube:
+        add_app(
+            "vkcube",
+            "Vulkan Cube",
+            "Native ARM64 Vulkan Wayland",
+            "VULKAN DEMO",
+            "Graphics Demo",
+            "Native ARM64 Vulkan spinning cube presenting directly to the SpatialVBox Wayland compositor.",
+            f'exec {shlex.quote(vkcube)}',
+            "#A78BFA",
+            "#EC4899",
+        )
+
+    if Path("/opt/svbox/stage4/bin/svbox-pad-test.aarch64").is_file():
+        add_app(
+            "gamepad-test",
+            "Controller Test",
+            "Rootless Virtual Xbox 360 Pad",
+            "UTILITY",
+            "Input Diagnostic",
+            "Verifies SpatialVBox rootless gamepad passthrough over SDL2 and evdev.",
+            'export SDL_JOYSTICK_DISABLE_UDEV=1\nexec /opt/svbox/stage4/bin/svbox-pad-test.aarch64',
+            "#34D399",
+            "#0EA5E9",
+        )
+
+    glxgears = shutil.which("glxgears")
+    if glxgears:
+        add_app(
+            "glxgears",
+            "OpenGL Gears",
+            "Mesa GLX Hardware / Software Check",
+            "OPENGL DEMO",
+            "Graphics Demo",
+            "Classic OpenGL gears test rendered inside the SpatialVBox game session.",
+            f'exec {shlex.quote(glxgears)} -fullscreen',
+            "#F59E0B",
+            "#EF4444",
+        )
+
+    term = shutil.which("foot") or shutil.which("xfce4-terminal") or shutil.which("xterm")
+    if term:
+        add_app(
+            "terminal",
+            "Linux Terminal",
+            "Ubuntu 24.04 ARM64 Shell",
+            "SYSTEM",
+            "Developer Tool",
+            "Opens a full-screen Ubuntu 24.04 ARM64 terminal inside Game Mode (useful for svbox-steamcmd).",
+            f'exec {shlex.quote(term)}',
+            "#60A5FA",
+            "#2DD4BF",
+        )
+
+    # Custom user scripts placed in /workspace/games/*.sh
+    custom_dir = Path("/workspace/games")
+    if custom_dir.is_dir():
+        for sh_file in sorted(custom_dir.glob("*.sh")):
+            slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", sh_file.stem).strip("-").lower() or "custom"
+            title = sh_file.stem.replace("-", " ").replace("_", " ").title()
+            add_app(
+                f"custom-{slug}",
+                title,
+                f"Custom Script · {sh_file.name}",
+                "CUSTOM GAME",
+                "PC Game",
+                f"User launch script from {sh_file}.",
+                f'exec /bin/sh {shlex.quote(str(sh_file))}',
+                "#FB7185",
+                "#8B5CF6",
+            )
+
+    return apps
+
+
+def format_collection(collection: str, shortname: str, summary: str, items: list[dict]) -> str:
+    """Format one Pegasus metadata.pegasus.txt file (one collection header + its games).
+
+    In Pegasus metafiles, `collection:` always starts a new collection header, so each
+    collection lives in its own directory and `game:` blocks never repeat `collection:`.
+    """
+    out = [
+        "# Generated by svbox-bigpicture-sync for Pegasus Frontend + gameOS",
+        "",
+        f"collection: {collection}",
+        f"shortname: {shortname}",
+        f"summary: {summary}",
+        'launch: /bin/sh "{file.path}"',
+        "",
+    ]
+    for item in items:
+        out.append(f"game: {item['title']}")
+        out.append(f"file: {item['file']}")
+        if item.get("developer"):
+            out.append(f"developer: {item['developer']}")
+        if item.get("genre"):
+            out.append(f"genre: {item['genre']}")
+        if item.get("release"):
+            out.append(f"release: {item['release']}")
+        if item.get("description"):
+            out.append(f"description: {item['description']}")
+        for key, val in item["assets"].items():
+            out.append(f"assets.{key}: {val}")
+        out.append("")
+    return "\n".join(out)
+
+
+def main() -> int:
+    ensure_pegasus_config()
+    # Ensure cached media files are world-readable even if pre-populated as root.
+    if MEDIA_ROOT.is_dir():
+        for root, dirs, files in os.walk(MEDIA_ROOT):
+            try:
+                os.chmod(root, 0o755)
+            except OSError:
+                pass
+            for fn in files:
+                try:
+                    os.chmod(Path(root) / fn, 0o644)
+                except OSError:
+                    pass
+
+    # Remove stale generated launch scripts before regenerating.
+    for d in (STEAM_META_DIR, APPS_META_DIR):
+        for old in d.glob("launch-*.sh"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    steam_games = discover_steam_games()
+    native_apps = discover_native_apps()
+
+    steam_meta = STEAM_META_DIR / "metadata.pegasus.txt"
+    steam_meta.write_text(
+        format_collection(
+            "Steam Library",
+            "steam",
+            "Local PC and Steam games via FEX-Emu + ARM64 Proton",
+            steam_games,
+        ),
+        encoding="utf-8",
+    )
+    apps_meta = APPS_META_DIR / "metadata.pegasus.txt"
+    apps_meta.write_text(
+        format_collection(
+            "SpatialVBox Apps",
+            "linux",
+            "Native ARM64 Vulkan demos, Direct3D 12 tests and utilities",
+            native_apps,
+        ),
+        encoding="utf-8",
+    )
+    print(f"svbox-bigpicture-sync: {len(steam_games)} steam game(s), {len(native_apps)} app(s) -> {META_ROOT}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

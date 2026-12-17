@@ -1,0 +1,91 @@
+.DS_Store
+__pycache__/
+*.pyc
+.soar-devflow/*.lock
+docs/site/node_modules/
+docs/site/.vitepress/cache/
+docs/site/.vitepress/dist/
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# >>> pico-cli managed: do not edit >>>
+/.agents/skills/pico-spatial-app-designer/
+/.agents/skills/porting-android-app/
+/.agents/skills/scene-inspector/
+/.agents/skills/spatial-accessibility/
+/.agents/skills/spatial-app-dev-workflow/
+/.agents/skills/spatial-app-onboarding/
+/.agents/skills/spatial-app-performance-analysis/
+/.agents/skills/spatial-app-performance-workflow/
+/.agents/skills/spatial-bundle-scene-reader/
+/.agents/skills/spatial-design-to-app/
+/.agents/skills/spatial-editor/
+/.agents/skills/spatial-quality-review/
+/.agents/skills/spatial-sdk-guideline/
+/.agents/skills/spatial-sdk-scene-builder/
+/.agents/skills/spatial-sdk-update/
+/.agents/skills/spatialml-debugging/
+/.agents/skills/spatialml/
+/.agents/skills/threejs-to-spatial/
+/.claude/skills/pico-spatial-app-designer/
+/.claude/skills/porting-android-app/
+/.claude/skills/scene-inspector/
+/.claude/skills/spatial-accessibility/
+/.claude/skills/spatial-app-dev-workflow/
+/.claude/skills/spatial-app-onboarding/
+/.claude/skills/spatial-app-performance-analysis/
+/.claude/skills/spatial-app-performance-workflow/
+/.claude/skills/spatial-bundle-scene-reader/
+/.claude/skills/spatial-design-to-app/
+/.claude/skills/spatial-editor/
+/.claude/skills/spatial-quality-review/
+/.claude/skills/spatial-sdk-guideline/
+/.claude/skills/spatial-sdk-scene-builder/
+/.claude/skills/spatial-sdk-update/
+/.claude/skills/spatialml-debugging/
+/.claude/skills/spatialml/
+/.claude/skills/threejs-to-spatial/
+/PICO-SPATIAL-AGENTIC-TOOLS.AGENTS.md
+/.pico-env.json
+/.pico/
+/.pico-setup-resources.*.tmp/
+# <<< pico-cli managed <<<
+
+# Android / NDK build outputs
+.cxx/
+.externalNativeBuild/
+.kotlin/
+captures/
+*.apk
+*.hprof
+*.jks
+*.keystore
+
+# Third-party L0 binaries fetched by tools/stage0/fetch-l0-binaries.sh (pinned by SHA256, not vendored)
+/app-shell/src/main/jniLibs/arm64-v8a/libproot.so
+/app-shell/src/main/jniLibs/arm64-v8a/libproot-loader.so
+/app-shell/src/main/jniLibs/arm64-v8a/libtalloc.so
+/app-shell/src/main/jniLibs/arm64-v8a/libandroid-shmem.so
+/tools/stage0/.cache/
+/app-shell/src/main/jniLibs/arm64-v8a/libvulkan_freedreno.so
+
+# Stage 1: third-party L0 binaries fetched by tools/stage1/fetch-l0-binaries.sh (pinned by SHA256,
+# not vendored; runtime-core/src/main/jniLibs/l0-manifest.sha256 records the packaged result)
+/runtime-core/src/main/jniLibs/arm64-v8a/
+/tools/stage1/.cache/
+# Rust build output of the runtime core
+/runtime-core/rust/target/
+
+# Stage 2: display core build output, and caches of tools/stage2 (code-server tarball, Turnip build)
+/display-core/rust/target/
+/tools/stage2/.cache/
+
+# Stage 3: guest agent build output, and caches of tools/stage3 (llvm-mingw, VM test image, QEMU)
+/guest-agent/target/
+/tools/stage3/.cache/
+
+# Stage 4: caches of tools/stage4 (Turnip with Wayland WSI, gamepad shim builds, test key, captures)
+/tools/stage4/.cache/

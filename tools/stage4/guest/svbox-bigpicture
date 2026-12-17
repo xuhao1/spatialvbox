@@ -1,0 +1,140 @@
+#!/bin/sh
+# svbox-bigpicture: launches SpatialVBox's SteamOS-style Big Picture UI using native ARM64
+# Pegasus Frontend + PlayingKarrde/gameOS theme.
+#
+# Runs natively on ARM64 with zero user-namespace/container requirements, works seamlessly with
+# SpatialVBox's embedded Wayland compositor + Xwayland, rootless virtual gamepad shim
+# (SDL2 + evdev), Bluetooth keyboard/mouse and XR ray pointer, and automatically syncs games
+# installed via svbox-steamcmd plus Cyberpunk 2077 and native demos.
+set -eu
+
+BIN=/opt/svbox/bigpicture/bin/pegasus-fe
+SYNC=/opt/svbox/stage4/bin/svbox-bigpicture-sync
+[ -x "$BIN" ] || { echo "Pegasus Frontend not installed ($BIN). Run: tools/stage4/install-bigpicture.sh" >&2; exit 1; }
+
+export HOME="${SVBOX_BIGPICTURE_HOME:-/home/svbox}"
+mkdir -p "$HOME/.config/pegasus-frontend"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/svbox-bigpicture-run}"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+# Preserve WAYLAND_DISPLAY so games launched from Pegasus (e.g. ARM64 Proton / vkcube-wayland)
+# present directly over Wayland zero-copy even if Pegasus itself uses Xwayland (xcb).
+export SVBOX_WAYLAND_DISPLAY="${SVBOX_WAYLAND_DISPLAY:-${WAYLAND_DISPLAY:-}}"
+
+# Sync installed Steam games, Cyberpunk 2077 kit, artwork and Pegasus gameOS config.
+if [ -x "$SYNC" ]; then
+  python3 "$SYNC" || true
+fi
+
+# Enable SpatialVBox's rootless virtual Xbox 360 pad for SDL2 inside Pegasus.
+export SDL_JOYSTICK_DISABLE_UDEV=1
+if [ -r /opt/svbox/stage4/lib/aarch64-linux-gnu/libsvbox-gamepad.so ]; then
+  case ":${LD_PRELOAD:-}:" in
+    *":/opt/svbox/stage4/lib/aarch64-linux-gnu/libsvbox-gamepad.so:"*) ;;
+    *) export LD_PRELOAD="/opt/svbox/stage4/lib/aarch64-linux-gnu/libsvbox-gamepad.so${LD_PRELOAD:+:$LD_PRELOAD}" ;;
+  esac
+fi
+
+# Display platform selection:
+# - Default to Xwayland (xcb) when DISPLAY is set (overriding any inherited QT_QPA_PLATFORM=wayland
+#   from the game session) because Xwayland is full-screen on the primary output and Qt5 xcb +
+#   Mesa llvmpipe renders all gameOS QtGraphicalEffects shaders reliably on both headsets and the
+#   PICO emulator. Games launched from Pegasus still keep WAYLAND_DISPLAY / SVBOX_WAYLAND_DISPLAY.
+if [ -n "${SVBOX_BIGPICTURE_QPA:-}" ]; then
+  export QT_QPA_PLATFORM="$SVBOX_BIGPICTURE_QPA"
+elif [ -n "${DISPLAY:-}" ]; then
+  export QT_QPA_PLATFORM=xcb
+elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  export QT_QPA_PLATFORM=wayland
+fi
+
+# OpenGL rendering: gameOS uses QtGraphicalEffects (GLSL ShaderEffects), which require OpenGL
+# rather than QtQuick's software scenegraph. Use hardware GL when a DRM render node exists,
+# otherwise use Mesa llvmpipe (LIBGL_ALWAYS_SOFTWARE=1) so every blur/mask/gradient renders
+# cleanly on both real headsets (proot without /dev/dri) and the PICO emulator.
+# Save any inherited Zink overrides first so games launched from Pegasus restore hardware GL.
+export SVBOX_SAVED_GALLIUM_DRIVER="${GALLIUM_DRIVER:-}"
+export SVBOX_SAVED_MESA_LOADER="${MESA_LOADER_DRIVER_OVERRIDE:-}"
+if [ "${SVBOX_BIGPICTURE_HWGL:-0}" != "1" ] && [ ! -e /dev/dri/renderD128 ]; then
+  export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+  export GALLIUM_DRIVER=llvmpipe
+  export MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+  export MESA_GL_VERSION_OVERRIDE="${MESA_GL_VERSION_OVERRIDE:-3.3}"
+  export QSG_RENDER_LOOP="${QSG_RENDER_LOOP:-basic}"
+fi
+
+# Never overlay MangoHud on the launcher UI itself (games launched from it keep MANGOHUD=1).
+SVBOX_SAVED_MANGOHUD="${MANGOHUD:-}"
+export SVBOX_GAME_MANGOHUD="$SVBOX_SAVED_MANGOHUD"
+unset MANGOHUD
+
+# Game Mode runs Xwayland without a desktop window manager, so Qt5 xcb ignores
+# _NET_WM_STATE_FULLSCREEN and stays at Pegasus's default 1280x720 window size.
+# Keep Pegasus fitted to the live Xwayland root geometry (including resolution switches).
+WATCHER_PID=""
+if [ "${QT_QPA_PLATFORM:-}" = "xcb" ] && [ -n "${DISPLAY:-}" ] && command -v python3 >/dev/null 2>&1; then
+  python3 -c '
+import ctypes, os, time
+x11 = ctypes.CDLL("libX11.so.6")
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+x11.XRootWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XRootWindow.restype = ctypes.c_ulong
+x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)), ctypes.POINTER(ctypes.c_uint)]
+x11.XMoveResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+x11.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+x11.XFlush.argtypes = [ctypes.c_void_p]
+x11.XFree.argtypes = [ctypes.c_void_p]
+class XAttr(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int), ("height", ctypes.c_int), ("border_width", ctypes.c_int), ("depth", ctypes.c_int), ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong), ("c_class", ctypes.c_int), ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong), ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int), ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", ctypes.c_int), ("screen", ctypes.c_void_p)]
+x11.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XAttr)]
+x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_char_p)]
+dpy = x11.XOpenDisplay(None)
+if not dpy:
+    raise SystemExit(0)
+scr = x11.XDefaultScreen(dpy)
+root = x11.XRootWindow(dpy, scr)
+focused = set()
+while os.getppid() > 1:
+    sw = x11.XDisplayWidth(dpy, scr)
+    sh = x11.XDisplayHeight(dpy, scr)
+    r_ret, p_ret = ctypes.c_ulong(), ctypes.c_ulong()
+    children = ctypes.POINTER(ctypes.c_ulong)()
+    n = ctypes.c_uint()
+    if x11.XQueryTree(dpy, root, ctypes.byref(r_ret), ctypes.byref(p_ret), ctypes.byref(children), ctypes.byref(n)):
+        for i in range(n.value):
+            w = children[i]
+            attr = XAttr()
+            if not x11.XGetWindowAttributes(dpy, w, ctypes.byref(attr)) or attr.map_state != 2 or attr.override_redirect:
+                continue
+            name = ctypes.c_char_p()
+            title = ""
+            if x11.XFetchName(dpy, w, ctypes.byref(name)) and name.value:
+                title = name.value.decode("utf-8", "ignore")
+                x11.XFree(name)
+            if "pegasus" in title.lower():
+                if attr.x != 0 or attr.y != 0 or attr.width != sw or attr.height != sh:
+                    x11.XMoveResizeWindow(dpy, w, 0, 0, sw, sh)
+                    x11.XFlush(dpy)
+                if w not in focused:
+                    x11.XSetInputFocus(dpy, w, 1, 0)
+                    x11.XFlush(dpy)
+                    focused.add(w)
+        if children:
+            x11.XFree(children)
+    time.sleep(0.35)
+' >/dev/null 2>&1 &
+  WATCHER_PID=$!
+  trap '[ -n "$WATCHER_PID" ] && kill "$WATCHER_PID" 2>/dev/null || true' EXIT INT TERM
+fi
+
+"$BIN" --silent "$@"
+RC=$?
+[ -n "$WATCHER_PID" ] && kill "$WATCHER_PID" 2>/dev/null || true
+exit "$RC"

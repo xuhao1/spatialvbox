@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="svbox_allocator_v1">
+  <copyright>
+    SpatialVBox. MIT licensed.
+  </copyright>
+
+  <description summary="buffers allocated by the compositor for zero-copy presentation">
+    The host GPU of SpatialVBox (the vendor Adreno driver on Android) can only sample
+    buffers it allocated itself: AHardwareBuffers. It cannot import a dma-buf a client
+    allocated. This protocol turns the allocation around: the compositor allocates a set
+    of linear buffers, sends their dma-buf file descriptors and their exact layout, and
+    the client's GPU driver imports them (VK_EXT_image_drm_format_modifier with an explicit
+    plane layout, or EGL_EXT_image_dma_buf_import).
+
+    The client then wraps each descriptor in a wl_buffer with the standard
+    zwp_linux_dmabuf_v1 interface and attaches it like any other buffer. The compositor
+    recognises its own buffers and presents them without copying.
+  </description>
+
+  <interface name="svbox_allocator_v1" version="1">
+    <request name="destroy" type="destructor"/>
+
+    <request name="create_pool">
+      <description summary="ask for a set of buffers">
+        Allocates count buffers of width x height pixels. The pool answers with one
+        layout event, one buffer event per buffer and a done event, or with failed.
+      </description>
+      <arg name="id" type="new_id" interface="svbox_buffer_pool_v1"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="count" type="uint"/>
+    </request>
+  </interface>
+
+  <interface name="svbox_buffer_pool_v1" version="1">
+    <request name="destroy" type="destructor">
+      <description summary="give the buffers back">
+        wl_buffers made from the pool stay valid until they are destroyed.
+      </description>
+    </request>
+
+    <event name="layout">
+      <description summary="layout shared by every buffer of the pool">
+        format is a DRM fourcc code. The modifier is always DRM_FORMAT_MOD_LINEAR.
+        stride and size are in bytes.
+      </description>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="stride" type="uint"/>
+      <arg name="format" type="uint"/>
+      <arg name="modifier_hi" type="uint"/>
+      <arg name="modifier_lo" type="uint"/>
+      <arg name="size" type="uint"/>
+      <arg name="count" type="uint"/>
+    </event>
+
+    <event name="buffer">
+      <arg name="index" type="uint"/>
+      <arg name="fd" type="fd"/>
+    </event>
+
+    <event name="done"/>
+
+    <event name="failed">
+      <arg name="reason" type="string"/>
+    </event>
+
+    <request name="verify">
+      <description summary="pixel check of the frame just committed">
+        guest_crc is the CRC-32 of the frame's R, G, B bytes as the client's GPU driver
+        reads it back. The compositor answers with the same CRC taken through its own CPU
+        mapping and through the host GPU.
+      </description>
+      <arg name="index" type="uint"/>
+      <arg name="frame" type="uint"/>
+      <arg name="guest_crc" type="uint"/>
+    </request>
+
+    <event name="verified">
+      <description summary="result of a pixel check">
+        flags: 1 = host CPU matches the guest, 2 = host GPU matches the guest,
+        4 = the buffer was presented without a copy.
+      </description>
+      <arg name="index" type="uint"/>
+      <arg name="frame" type="uint"/>
+      <arg name="flags" type="uint"/>
+      <arg name="host_cpu_crc" type="uint"/>
+      <arg name="host_gpu_crc" type="uint"/>
+    </event>
+  </interface>
+</protocol>

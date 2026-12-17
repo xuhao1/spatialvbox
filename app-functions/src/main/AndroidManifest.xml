@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Android 16 App Functions (PSW-12). Only the system can bind this service
+             (BIND_APP_FUNCTION_SERVICE is a signature permission); callers reach it through
+             AppFunctionManager, which enforces EXECUTE_APP_FUNCTIONS. The three properties name
+             the metadata files in assets that the system indexes at install time. -->
+        <service
+            android:name="com.spatialvbox.functions.SpatialVBoxFunctionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService" />
+            </intent-filter>
+            <property android:name="android.app.appfunctions" android:value="app_functions.xml" />
+            <property android:name="android.app.appfunctions.schema" android:value="app_functions_schema.xsd" />
+            <property android:name="android.app.appfunctions.v2" android:value="app_functions_v2.xml" />
+        </service>
+    </application>
+
+</manifest>
